@@ -2,7 +2,7 @@ import { Excalidraw, hashElementsVersion } from "@excalidraw/excalidraw";
 import type { SnapPointerContext } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI, PointerDownState } from "@excalidraw/excalidraw/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CaptureUpdateAction } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, newElementWith } from "@excalidraw/excalidraw";
 import { addElements, buildDimension, followDimensions, newDimension } from "./dimensionElements";
 import { chooseAnchors, NodeIndex } from "./nodes";
 import { arrayCopies, arraySelection, attachCopies, boundsOf, offsetOf, type ArraySpec } from "./array";
@@ -17,7 +17,17 @@ import { ScaleDialog } from "./ScaleDialog";
 import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind } from "./snap";
 import { createStore } from "./store";
 import { readDrawing, writeDrawing, type Drawing } from "./svgFile";
+import { setLineDashResolver } from "@excalidraw/element";
+import { setStrokeWidthPresets } from "@excalidraw/common";
+import { mmOf, parseWeight, PENS, pxOf, reweigh, takesWeight, WEIGHT_KEYS, weightsPx, type WeightKey, type Weights } from "./lineweights";
+import { dashPx, LINETYPES, linetypeOf, resolveDash, takesLinetype, withLinetype } from "./linetypes";
 import "./ymdraw.css";
+
+/** The linetype for new lines; Excalidraw's own "dashed" draws as this one (Hidden while new lines are continuous). */
+const newLinetype = { id: "continuous" };
+const dashedAs = () => (newLinetype.id === "continuous" ? "hidden" : newLinetype.id);
+// Excalidraw draws non-solid strokes with ymdraw's AEC patterns. Set before the first render: shapes are cached.
+setLineDashResolver((el) => resolveDash(el as any, dashedAs()));
 
 const DIMENSION = "dimension";
 const TRIM = "trim";
@@ -31,6 +41,8 @@ export function DrawingApp() {
   const [doc, setDoc] = useState<{ name: string; drawing: Drawing; key: number } | null>(null);
   const open = useCallback(async (name: string, svg: string | null) => {
     const drawing = await readDrawing(svg);
+    // Excalidraw's three width buttons are the drawing's presets: set before it renders.
+    setStrokeWidthPresets(weightsPx(drawing.weights));
     setDoc((d) => ({ name, drawing, key: (d?.key ?? 0) + 1 }));
   }, []);
   useEffect(() => {
@@ -56,9 +68,16 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   const [arrayOf, setArrayOf] = useState<string[] | null>(null);
   /** The trim tool's cutter (an element id), once picked. */
   const cutter = useRef<string | null>(null);
+  const linetypeMenu = useRef<HTMLDetailsElement>(null);
   /** Dimension groups already seen: one that turns up shifted is a copy, re-anchored where it is. */
   const seenDimensions = useRef(new Set<string>());
   const [snapOn, setSnapOn] = useState(true);
+  /** The linetype the menu shows: the selection's (or "mixed"), else the one for new lines. */
+  const [shownLinetype, setShownLinetype] = useState("continuous");
+  const [weights, setWeights] = useState<Weights>(drawing.weights);
+  const weightsRef = useRef(weights);
+  /** The selection's lineweight (mm): a value, "mixed", or null with nothing that takes one selected. */
+  const [selWeight, setSelWeight] = useState<number | "mixed" | null>(null);
   const [kinds, setKinds] = useState<Set<SnapKind>>(ALL_KINDS);
   const [tool, setTool] = useState<string>("selection");
   const [dirty, setDirty] = useState(false);
@@ -144,7 +163,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const save = useCallback(async () => {
     if (!api.current) return;
-    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null);
+    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null, weightsRef.current);
     saved.current = hashElementsVersion(api.current.getSceneElementsIncludingDeleted());
     markDirty(false);
     if (hosted) send({ type: "ymdraw:save", name, svg });
@@ -245,6 +264,26 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         followDimensions(api.current, live.current.scale, nodeIndex.current, { holding, seen: seenDimensions.current });
         if (changed.size && showNodesRef.current) publishNodes();
       }
+      if (api.current) {
+        // Excalidraw's own "dashed" button (or an old file) leaves a dashed line without a linetype: name it,
+        // once it's drawn, so it keeps its look when the linetype for new lines changes.
+        const drawing = (appState as any).newElement?.id;
+        const untagged = elementsNow().filter((e: any) => e.strokeStyle === "dashed" && takesLinetype(e) && !e.customData?.ymdrawLinetype && e.id !== drawing);
+        if (untagged.length) {
+          const ids = new Set(untagged.map((e) => e.id));
+          api.current.updateScene({
+            elements: api.current.getSceneElementsIncludingDeleted().map((e: any) => (ids.has(e.id) ? newElementWith(e, withLinetype(e, dashedAs()) as any) : e)),
+            captureUpdate: CaptureUpdateAction.NEVER,
+          });
+        }
+        const sel = elementsNow().filter((e: any) => appState.selectedElementIds[e.id] && takesLinetype(e));
+        const ids = new Set(sel.map((e: any) => linetypeOf(e, dashedAs()).id));
+        const shown = ids.size === 0 ? newLinetype.id : ids.size === 1 ? [...ids][0] : "mixed";
+        setShownLinetype((was) => (was === shown ? was : shown));
+        const ws = new Set(elementsNow().filter((e: any) => appState.selectedElementIds[e.id] && takesWeight(e)).map((e) => mmOf(e.strokeWidth)));
+        const w = ws.size === 0 ? null : ws.size === 1 ? [...ws][0] : "mixed";
+        setSelWeight((was) => (was === w ? was : w));
+      }
       const hash = hashElementsVersion(api.current?.getSceneElementsIncludingDeleted() ?? elements);
       if (saved.current === null) saved.current = hash;
       else if (hash !== saved.current) markDirty(true);
@@ -338,6 +377,49 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     markDirty(true);
   };
 
+  /** A linetype for the selection (what can take one), and for new lines. */
+  const chooseLinetype = (id: string) => {
+    if (!api.current) return;
+    newLinetype.id = id;
+    const selected = api.current.getAppState().selectedElementIds;
+    const targets = new Set(elementsNow().filter((e: any) => selected[e.id] && takesLinetype(e)).map((e) => e.id));
+    api.current.updateScene({
+      elements: targets.size
+        ? api.current.getSceneElementsIncludingDeleted().map((e: any) => (targets.has(e.id) ? newElementWith(e, withLinetype(e, id) as any) : e))
+        : undefined,
+      appState: { currentItemStrokeStyle: id === "continuous" ? "solid" : "dashed" } as any,
+      captureUpdate: targets.size ? CaptureUpdateAction.IMMEDIATELY : CaptureUpdateAction.NEVER,
+    });
+    setShownLinetype(id);
+    linetypeMenu.current?.removeAttribute("open");
+  };
+
+  /** A lineweight (mm) for the selected elements. */
+  const weighSelection = (mm: number) => {
+    if (!api.current) return;
+    const selected = api.current.getAppState().selectedElementIds;
+    api.current.updateScene({
+      elements: api.current.getSceneElementsIncludingDeleted().map((e: any) => (selected[e.id] && !e.isDeleted && takesWeight(e) ? newElementWith(e, { strokeWidth: pxOf(mm) }) : e)),
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  };
+
+  /** A preset changed: its button gives the new weight, and what was drawn at the old one takes it. */
+  const changePreset = (key: WeightKey, mm: number) => {
+    if (!api.current) return;
+    const from = weightsRef.current, to = { ...from, [key]: mm };
+    weightsRef.current = to;
+    setWeights(to);
+    setStrokeWidthPresets(weightsPx(to));
+    const changes = reweigh(api.current.getSceneElements() as any, key, from, to);
+    if (changes.size)
+      api.current.updateScene({
+        elements: api.current.getSceneElementsIncludingDeleted().map((e: any) => (changes.has(e.id) ? newElementWith(e, { strokeWidth: changes.get(e.id)! }) : e)),
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+    markDirty(true);
+  };
+
   const openArray = () => {
     if (!api.current) return;
     const sel = Object.keys(api.current.getAppState().selectedElementIds).filter((id) => api.current!.getAppState().selectedElementIds[id]);
@@ -409,7 +491,54 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       <button title="Array: copies of the selection along x or y" onClick={openArray}>
         ⋯ Array
       </button>
-      <details className="ymd-snaps">
+      <details className="ymd-dropdown ymd-linetypes" ref={linetypeMenu}>
+        <summary title="Linetype and lineweight: for the selection, and for new lines">
+          {shownLinetype === "mixed" ? (
+            <span className="ymd-lt-mixed">Mixed</span>
+          ) : (
+            <LinetypeSample id={shownLinetype} width={34} />
+          )}
+          Line
+        </summary>
+        <div className="ymd-menu ymd-lt-menu">
+          {LINETYPES.map((l) => (
+            <button key={l.id} className={l.id === shownLinetype ? "active" : ""} onClick={() => chooseLinetype(l.id)} title={l.use}>
+              <LinetypeSample id={l.id} width={120} />
+              <span>
+                <b>{l.label}</b>
+                <small>{l.use}</small>
+              </span>
+            </button>
+          ))}
+          <hr />
+          <div className="ymd-lw">
+            <b>Lineweight</b> <small>mm on paper</small>
+            <datalist id="ymd-pens">
+              {PENS.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+            <label title={selWeight === null ? "Select lines or shapes to weigh them" : "Any weight, for the selection"}>
+              <span>Selection</span>
+              <WeightInput value={typeof selWeight === "number" ? selWeight : null} placeholder={selWeight === "mixed" ? "mixed" : "–"} disabled={selWeight === null} onCommit={weighSelection} />
+            </label>
+            <p className="ymd-hint">Presets: Excalidraw's three stroke width buttons. Lines drawn at a preset follow it.</p>
+            {WEIGHT_KEYS.map(({ key, label }) => (
+              <label key={key}>
+                <span>
+                  <svg width="26" height="10" aria-hidden="true">
+                    <line x1="1" y1="5" x2="25" y2="5" stroke="currentColor" strokeWidth={Math.max(0.6, pxOf(weights[key]))} />
+                  </svg>
+                  {label}
+                </span>
+                <WeightInput value={mmOf(pxOf(weights[key]))} onCommit={(mm) => changePreset(key, mm)} />
+              </label>
+            ))}
+          </div>
+          <p className="ymd-hint">Sizes are on paper, so they print the same at any scale.</p>
+        </div>
+      </details>
+      <details className="ymd-dropdown ymd-snaps">
         <summary className={snapOn ? "active" : ""} title="Object snaps">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
             <rect x="4" y="4" width="6" height="6" />
@@ -498,5 +627,43 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       )}
       {askScale && <ScaleDialog scale={scale} onSet={setDrawingScale} onCancel={() => setAskScale(false)} />}
     </div>
+  );
+}
+
+/** A short run of a linetype, as it draws at 100%. */
+function LinetypeSample({ id, width }: { id: string; width: number }) {
+  const l = LINETYPES.find((x) => x.id === id)!;
+  return (
+    <svg width={width} height="10" aria-hidden="true" className="ymd-lt-sample">
+      <line x1="2" y1="5" x2={width - 2} y2="5" stroke="currentColor" strokeWidth="1.5" strokeDasharray={l.mm.length ? dashPx(l).join(" ") : undefined} />
+    </svg>
+  );
+}
+
+/** A lineweight field (mm): commits on Enter or leaving it; a bad value goes back. */
+function WeightInput({ value, placeholder, disabled, onCommit }: { value: number | null; placeholder?: string; disabled?: boolean; onCommit: (mm: number) => void }) {
+  const [text, setText] = useState(value === null ? "" : String(value));
+  useEffect(() => setText(value === null ? "" : String(value)), [value]);
+  const commit = () => {
+    const mm = parseWeight(text);
+    if (mm === null || mm === value) setText(value === null ? "" : String(value));
+    else onCommit(mm);
+  };
+  return (
+    <input
+      className="ymd-lw-input"
+      inputMode="decimal"
+      list="ymd-pens"
+      value={text}
+      placeholder={placeholder}
+      disabled={disabled}
+      aria-invalid={text !== "" && parseWeight(text) === null}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        e.stopPropagation(); // Excalidraw's shortcuts stay out of the field
+        if (e.key === "Enter") commit();
+      }}
+    />
   );
 }

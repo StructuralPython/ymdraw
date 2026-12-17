@@ -8,18 +8,18 @@
 .ymd-preview-text { font: 600 12px "Liberation Sans", Arial, sans-serif; fill: #006b3e; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 
 .ymd-bar { display: flex; gap: 6px; align-items: center; font: 500 13px Inter, system-ui, sans-serif; }
-.ymd-bar > button, .ymd-snaps > summary {
+.ymd-bar > button, .ymd-dropdown > summary {
   height: 36px; padding: 0 12px; border-radius: 8px; border: 0; cursor: pointer; list-style: none;
   display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
   background: var(--island-bg-color, #fff); color: var(--text-primary-color, #1b1b1f);
   box-shadow: var(--shadow-island, 0 0 0 1px #e9ecef, 0 1px 3px rgba(0,0,0,.08));
   font: inherit;
 }
-.ymd-snaps > summary::-webkit-details-marker { display: none; }
-.ymd-bar > button:hover, .ymd-snaps > summary:hover { background: var(--button-hover-bg, #f1f0ff); }
-.ymd-bar > button.active, .ymd-snaps > summary.active { background: #e3f6ec; color: #006b3e; }
+.ymd-dropdown > summary::-webkit-details-marker { display: none; }
+.ymd-bar > button:hover, .ymd-dropdown > summary:hover { background: var(--button-hover-bg, #f1f0ff); }
+.ymd-bar > button.active, .ymd-dropdown > summary.active { background: #e3f6ec; color: #006b3e; }
 .ymd-bar > button.primary { background: #00a862; color: #fff; }
-.ymd-snaps { position: relative; }
+.ymd-dropdown { position: relative; }
 .ymd-menu {
   position: absolute; right: 0; top: 42px; z-index: 10; min-width: 190px; padding: 8px 10px; border-radius: 8px;
   background: #fff; box-shadow: 0 4px 14px rgba(20, 24, 30, .16); display: grid; gap: 4px;
@@ -49,3 +49,21 @@
 .ymd-axis { border: 0; padding: 0; margin: 0; display: flex; gap: 16px; }
 .ymd-axis legend { font-size: 12px; color: #5d6470; margin-bottom: 3px; padding: 0; }
 .ymd-axis label { display: flex; gap: 5px; align-items: center; }
+.ymd-linetypes > summary { gap: 7px; }
+.ymd-lt-sample { display: block; flex: none; }
+.ymd-lt-mixed { font-size: 11px; color: #5d6470; border: 1px dashed #b9bec6; border-radius: 4px; padding: 0 4px; }
+.ymd-lt-menu { min-width: 330px; padding: 6px; }
+.ymd-lt-menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ymd-lt-menu button:hover { background: var(--button-hover-bg, #f1f0ff); }
+.ymd-lt-menu button.active { background: #e3f6ec; }
+.ymd-lt-menu button span { display: flex; flex-direction: column; line-height: 1.25; }
+.ymd-lt-menu small { color: #5d6470; font-size: 11.5px; }
+.ymd-lt-menu .ymd-hint { margin: 6px 8px 2px; font-size: 11.5px; }
+.ymd-lw { display: flex; flex-direction: column; gap: 5px; padding: 2px 8px 4px; }
+.ymd-lw > b { font-size: 13px; }
+.ymd-lw > small { margin-top: -4px; color: #5d6470; font-size: 11.5px; }
+.ymd-lw label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ymd-lw label > span { display: flex; align-items: center; gap: 8px; }
+.ymd-lw .ymd-hint { margin: 4px 0 0; font-size: 11.5px; }
+.ymd-lw-input { width: 80px; padding: 4px 7px; border: 1px solid #c9ced4; border-radius: 6px; font: inherit; text-align: right; }
+.ymd-lw-input[aria-invalid="true"] { border-color: #d24b4b; }
