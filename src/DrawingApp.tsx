@@ -11,10 +11,12 @@ import { TransformDialog, type Target } from "./TransformDialog";
 import { applyTransform, ghostOf } from "./transformElements";
 import { boxCenter, centroidOf, extentsOf, outlineOf, type Op } from "./transform";
 import { dimensionGroups } from "./dimensionElements";
+import { newLeader, type Frame } from "./leader";
+import { buildLeader, followLeaders, leaderGroups } from "./leaderElements";
 import { pickElement, polyOf, wastePoints } from "./trim";
 import { applyTrim, trimAt } from "./trimElements";
 import { hosted, onHostMessage, send } from "./host";
-import { Overlay, type Box, type DimensionDraft, type NodeMark, type TrimView, type View } from "./Overlay";
+import { Overlay, type Box, type DimensionDraft, type LeaderDraft, type NodeMark, type TrimView, type View } from "./Overlay";
 import { ratioText, type DrawingScale } from "./scale";
 import { ScaleDialog } from "./ScaleDialog";
 import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind } from "./snap";
@@ -33,11 +35,12 @@ const dashedAs = () => (newLinetype.id === "continuous" ? "hidden" : newLinetype
 setLineDashResolver((el) => resolveDash(el as any, dashedAs()));
 
 const DIMENSION = "dimension";
+const LEADER_TOOL = "leader";
 const TRIM = "trim";
 /** Picking a point or elements for the Transform dialog. */
 const PICK = "pick";
 /** ymdraw's own tools (Excalidraw custom tools, kept on until another is chosen). */
-const CUSTOM = new Set([DIMENSION, TRIM, PICK]);
+const CUSTOM = new Set([DIMENSION, LEADER_TOOL, TRIM, PICK]);
 /** Excalidraw's tools that draw points ymdraw snaps. */
 const DRAWING_TOOLS = new Set(["line", "arrow", "rectangle", "diamond", "ellipse"]);
 const ALL_KINDS = new Set<SnapKind>(SNAP_KINDS.map((k) => k.kind));
@@ -78,6 +81,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   const cutter = useRef<string | null>(null);
   const linetypeMenu = useRef<HTMLDetailsElement>(null);
   const modifyMenu = useRef<HTMLDetailsElement>(null);
+  const annotateMenu = useRef<HTMLDetailsElement>(null);
   /** Dimension groups already seen: one that turns up shifted is a copy, re-anchored where it is. */
   const seenDimensions = useRef(new Set<string>());
   const [snapOn, setSnapOn] = useState(true);
@@ -98,6 +102,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       view: createStore<View>({ scrollX: 0, scrollY: 0, zoom: 1 }),
       snap: createStore<Snap | null>(null),
       draft: createStore<DimensionDraft>(null),
+      leader: createStore<LeaderDraft>(null),
       trim: createStore<TrimView>({ cutter: null, waste: null }),
       arrayPreview: createStore<Box[]>([]),
       ghost: createStore<Point[][]>([]),
@@ -106,8 +111,16 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     [],
   );
   const shift = useRef(false);
+  // Leaders and callouts: the frame new ones get, and the note being typed (tip and elbow placed).
+  const [frame, setFrame] = useState<Frame>("none");
+  const frameRef = useRef<Frame>("none");
+  const [note, setNote] = useState<{ tip: Snap; elbow: Point; frame: Frame } | null>(null);
+  const noteRef = useRef(note);
+  noteRef.current = note;
   /** Where elements meet: derived from the drawing, kept up to date on every change (never saved). */
   const nodeIndex = useRef(new NodeIndex());
+  /** Leaders already in the drawing: one that turns up moved is a copy (see followLeaders). */
+  const seenLeaders = useRef(new Set<string>());
   const [showNodes, setShowNodes] = useState(false);
   const showNodesRef = useRef(false);
   showNodesRef.current = showNodes;
@@ -143,6 +156,14 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       // Picking a point for the Transform dialog snaps, as drawing does.
       if (ctx.tool === "custom" && live.current.tool === PICK)
         return picking.current?.what === "point" ? snapAt(point, ctx.zoom, [], null)?.point ?? null : null;
+      // A leader's tip snaps (it is anchored to what it points at); its elbow goes where it's put.
+      if (ctx.tool === "custom" && live.current.tool === LEADER_TOOL) {
+        if (stores.leader.get() || noteRef.current) {
+          stores.snap.set(null);
+          return null;
+        }
+        return snapAt(point, ctx.zoom, [], null)?.point ?? null;
+      }
       const draft = stores.draft.get();
       const dimension = ctx.tool === "custom" && live.current.tool === DIMENSION;
       const applies = dimension
@@ -218,6 +239,11 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         e.stopPropagation();
         stores.draft.set({ stage: 0, linear: false });
       }
+      if (e.key === "Escape" && live.current.tool === LEADER_TOOL && stores.leader.get()) {
+        e.preventDefault();
+        e.stopPropagation();
+        stores.leader.set(null);
+      }
       if (e.key === "Escape" && live.current.tool === PICK) {
         e.preventDefault();
         e.stopPropagation();
@@ -235,10 +261,11 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "g" && api.current) {
         const sel = api.current.getAppState().selectedGroupIds ?? {};
         const dims = dimensionGroups(api.current.getSceneElements());
-        if (Object.keys(sel).some((g) => sel[g] && dims.has(g))) {
+        const notes = leaderGroups(api.current.getSceneElements());
+        if (Object.keys(sel).some((g) => sel[g] && (dims.has(g) || notes.has(g)))) {
           e.preventDefault();
           e.stopPropagation();
-          api.current.setToast({ message: "A dimension stays in one piece: ungroup what it's grouped with instead.", duration: 3000 });
+          api.current.setToast({ message: "A dimension or leader stays in one piece: ungroup what it's grouped with instead.", duration: 3000 });
         }
       }
     };
@@ -271,8 +298,10 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         live.current.tool = t;
         setTool(t);
         stores.draft.set(t === DIMENSION ? { stage: 0, linear: false } : null);
+        stores.leader.set(null);
+        if (t !== LEADER_TOOL) setNote(null);
         if (CUSTOM.has(t)) api.current?.setCursor("crosshair");
-        if (!DRAWING_TOOLS.has(t) && t !== DIMENSION) stores.snap.set(null);
+        if (!DRAWING_TOOLS.has(t) && t !== DIMENSION && t !== LEADER_TOOL) stores.snap.set(null);
       }
       if (!CUSTOM.has(t)) lockWas.current = appState.activeTool.locked;
       // The cutter may have changed (undo, a drag): redraw its highlight.
@@ -290,6 +319,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         // Dimensions follow what they measure; one being dragged waits until it is let go.
         const holding = appState.cursorButton === "down" ? new Set(Object.keys(appState.selectedElementIds)) : new Set<string>();
         followDimensions(api.current, live.current.scale, nodeIndex.current, { holding, seen: seenDimensions.current });
+        followLeaders(api.current, nodeIndex.current, { holding, seen: seenLeaders.current });
         if (changed.size && showNodesRef.current) publishNodes();
       }
       if (api.current) {
@@ -409,6 +439,21 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         stores.trim.set({ ...stores.trim.get(), waste: null });
         return;
       }
+      if (activeTool.type === "custom" && activeTool.customType === LEADER_TOOL && api.current) {
+        const o = { x: state.origin.x, y: state.origin.y };
+        if (noteRef.current) return; // the note box is open: Enter or Esc first
+        const l = stores.leader.get();
+        if (!l) {
+          const s = stores.snap.get();
+          const hit: Snap = s && Math.hypot(s.point.x - o.x, s.point.y - o.y) < 1e-6 ? s : { point: o, kind: "nea" };
+          stores.leader.set({ tip: hit, cursor: o, frame: frameRef.current });
+        } else {
+          stores.leader.set(null);
+          stores.snap.set(null);
+          setNote({ tip: l.tip, elbow: o, frame: l.frame });
+        }
+        return;
+      }
       if (activeTool.type !== "custom" || activeTool.customType !== DIMENSION || !api.current) return;
       const d = stores.draft.get() ?? { stage: 0 as const, linear: false };
       const s = stores.snap.get();
@@ -438,6 +483,13 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         const t = trimCandidate({ x: payload.pointer.x, y: payload.pointer.y });
         const waste = t ? wastePoints(t.poly, t.plan) : null;
         stores.trim.set({ ...stores.trim.get(), waste });
+        return;
+      }
+      if (live.current.tool === LEADER_TOOL) {
+        const p = { x: payload.pointer.x, y: payload.pointer.y };
+        const l = stores.leader.get();
+        if (l) stores.leader.set({ ...l, cursor: p });
+        else if (!noteRef.current) snapAt(p, stores.view.get().zoom, [], null);
         return;
       }
       const d = stores.draft.get();
@@ -535,6 +587,26 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   /** Keys go back to the drawing (Ctrl Z, tools) when a dialog closes. */
   const focusCanvas = () => queueMicrotask(() => (document.querySelector(".excalidraw-container") as HTMLElement | null)?.focus());
 
+  /** The note typed for a leader or callout: it is made, its tip anchored to what it points at. */
+  const commitNote = (text: string) => {
+    const n = noteRef.current;
+    setNote(null);
+    focusCanvas();
+    if (!n || !api.current || !text.trim()) return;
+    const byId = (id: string) => elementsNow().find((e) => e.id === id) as any;
+    const anchor = chooseAnchors(nodeIndex.current, n.tip, n.tip, byId).a ?? n.tip.anchor;
+    addElements(api.current, buildLeader(newLeader(n.tip.point, n.elbow, n.frame, anchor), undefined, text.replace(/\s+$/, "")));
+  };
+
+  /** The Leader tool, with the frame its notes get. */
+  const chooseLeader = (f: Frame) => {
+    setFrame(f);
+    frameRef.current = f;
+    stores.leader.set(null);
+    setNote(null);
+    chooseTool(LEADER_TOOL);
+  };
+
   const applyTransformNow = (op: Op, copy: boolean) => {
     if (!api.current) return;
     const ids = applyTransform(api.current, transformElementsNow(), op, live.current.scale, copy);
@@ -595,14 +667,39 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const renderTopRightUI = () => (
     <div className="ymd-bar">
-      <button
-        className={tool === DIMENSION ? "active" : ""}
-        aria-pressed={tool === DIMENSION}
-        title="Dimension: pick two points, then place the line. Shift: horizontal or vertical."
-        onClick={() => chooseTool(tool === DIMENSION ? "selection" : DIMENSION)}
-      >
-        ↔ Dimension
-      </button>
+      <details className="ymd-dropdown ymd-annotate" ref={annotateMenu}>
+        <summary className={tool === DIMENSION || tool === LEADER_TOOL ? "active" : ""} title="Annotate: dimensions, leaders and callouts">
+          Annotate{tool === DIMENSION ? ": Dimension" : tool === LEADER_TOOL ? `: ${FRAMES[frame].label}` : ""}
+        </summary>
+        <div className="ymd-menu ymd-cmd-menu">
+          {[
+            { label: "Dimension", icon: "↔", hint: "Two points, then place the line. Shift: horizontal or vertical", run: () => chooseTool(tool === DIMENSION ? "selection" : DIMENSION), on: tool === DIMENSION },
+            ...(["none", "box", "circle"] as Frame[]).map((f) => ({
+              label: FRAMES[f].label,
+              icon: FRAMES[f].icon,
+              hint: FRAMES[f].hint,
+              run: () => (tool === LEADER_TOOL && frame === f ? chooseTool("selection") : chooseLeader(f)),
+              on: tool === LEADER_TOOL && frame === f,
+            })),
+          ].map((c) => (
+            <button
+              key={c.label}
+              className={c.on ? "active" : ""}
+              aria-pressed={c.on}
+              onClick={() => {
+                annotateMenu.current?.removeAttribute("open");
+                c.run();
+              }}
+            >
+              <span className="ymd-cmd-icon">{c.icon}</span>
+              <span>
+                <b>{c.label}</b>
+                <small>{c.hint}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </details>
       <details className="ymd-dropdown ymd-modify" ref={modifyMenu}>
         <summary className={tool === TRIM ? "active" : ""} title="Modify: trim, transform, array">
           Modify{tool === TRIM ? ": Trim" : ""}
@@ -752,7 +849,20 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false } }}
         autoFocus
       />
-      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} scale={scale} />
+      {note && (
+        <NoteBox
+          at={note.elbow}
+          side={note.elbow.x >= note.tip.point.x ? 1 : -1}
+          view={stores.view.get()}
+          frame={note.frame}
+          onCommit={commitNote}
+          onCancel={() => {
+            setNote(null);
+            focusCanvas();
+          }}
+        />
+      )}
+      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} scale={scale} />
       {transformOf && (() => {
         const els = transformElementsNow();
         const ext = extentsOf(els.filter((e: any) => !e.customData?.ymdraw) as any) ?? extentsOf(els as any);
@@ -823,5 +933,56 @@ function WeightInput({ value, placeholder, disabled, onCommit }: { value: number
         if (e.key === "Enter") commit();
       }}
     />
+  );
+}
+
+const FRAMES: Record<Frame, { label: string; icon: string; hint: string }> = {
+  none: { label: "Leader", icon: "↖", hint: "Click what it points at, then where the note goes; type the note" },
+  box: { label: "Callout", icon: "▭", hint: "A leader to a boxed note: a keynote, a spec" },
+  circle: { label: "Tag", icon: "◯", hint: "A leader to a circled mark: a detail, a member" },
+};
+
+/** Where a leader's note is typed: Enter makes it, Shift Enter starts a new line, Esc cancels. */
+function NoteBox({ at, side, view, frame, onCommit, onCancel }: {
+  at: Point;
+  side: 1 | -1;
+  view: View;
+  frame: Frame;
+  onCommit: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  // It opens on the click's pointer down; Excalidraw focuses its canvas on the pointer up: take it back.
+  useEffect(() => {
+    const take = () => setTimeout(() => box.current?.focus(), 0);
+    take();
+    window.addEventListener("pointerup", take, { capture: true, once: true });
+    return () => window.removeEventListener("pointerup", take, { capture: true });
+  }, []);
+  const x = (at.x + view.scrollX) * view.zoom, y = (at.y + view.scrollY) * view.zoom;
+  return (
+    <div className="ymd-note" style={{ left: x, top: y, transform: `translate(${side === 1 ? "12px" : "calc(-100% - 12px)"}, -50%)` }}>
+      <textarea
+        ref={box}
+        rows={Math.max(1, text.split("\n").length)}
+        value={text}
+        placeholder={frame === "circle" ? "Mark, e.g. 3/S2" : frame === "box" ? "Note, e.g. 2-2x10 HEADER" : "Note, e.g. HURRICANE TIE EA. RAFTER"}
+        aria-label="Note"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            onCommit(text);
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onCancel();
+          }
+        }}
+      />
+      <small>Enter · Shift Enter: new line · Esc</small>
+    </div>
   );
 }
