@@ -7,6 +7,9 @@ import { addElements, buildDimension, followDimensions, newDimension } from "./d
 import { chooseAnchors, NodeIndex } from "./nodes";
 import { arrayCopies, arraySelection, attachCopies, boundsOf, offsetOf, type ArraySpec } from "./array";
 import { ArrayDialog } from "./ArrayDialog";
+import { TransformDialog, type Target } from "./TransformDialog";
+import { applyTransform, ghostOf } from "./transformElements";
+import { boxCenter, centroidOf, extentsOf, outlineOf, type Op } from "./transform";
 import { dimensionGroups } from "./dimensionElements";
 import { pickElement, polyOf, wastePoints } from "./trim";
 import { applyTrim, trimAt } from "./trimElements";
@@ -31,8 +34,10 @@ setLineDashResolver((el) => resolveDash(el as any, dashedAs()));
 
 const DIMENSION = "dimension";
 const TRIM = "trim";
+/** Picking a point or elements for the Transform dialog. */
+const PICK = "pick";
 /** ymdraw's own tools (Excalidraw custom tools, kept on until another is chosen). */
-const CUSTOM = new Set([DIMENSION, TRIM]);
+const CUSTOM = new Set([DIMENSION, TRIM, PICK]);
 /** Excalidraw's tools that draw points ymdraw snaps. */
 const DRAWING_TOOLS = new Set(["line", "arrow", "rectangle", "diamond", "ellipse"]);
 const ALL_KINDS = new Set<SnapKind>(SNAP_KINDS.map((k) => k.kind));
@@ -66,9 +71,13 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   const [scaled, setScaled] = useState(drawing.scaled);
   const [askScale, setAskScale] = useState(false);
   const [arrayOf, setArrayOf] = useState<string[] | null>(null);
+  const [transformOf, setTransformOf] = useState<string[] | null>(null);
+  /** What the pick tool is picking, and where to send it. */
+  const picking = useRef<{ what: "point" | "elements"; then: (t: Target) => void } | null>(null);
   /** The trim tool's cutter (an element id), once picked. */
   const cutter = useRef<string | null>(null);
   const linetypeMenu = useRef<HTMLDetailsElement>(null);
+  const modifyMenu = useRef<HTMLDetailsElement>(null);
   /** Dimension groups already seen: one that turns up shifted is a copy, re-anchored where it is. */
   const seenDimensions = useRef(new Set<string>());
   const [snapOn, setSnapOn] = useState(true);
@@ -91,6 +100,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       draft: createStore<DimensionDraft>(null),
       trim: createStore<TrimView>({ cutter: null, waste: null }),
       arrayPreview: createStore<Box[]>([]),
+      ghost: createStore<Point[][]>([]),
       nodes: createStore<NodeMark[]>([]),
     }),
     [],
@@ -130,6 +140,9 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   // Excalidraw asks here where its own tools (and the dimension tool's clicks) put a point.
   const snapPointer = useCallback(
     (point: Point, ctx: SnapPointerContext) => {
+      // Picking a point for the Transform dialog snaps, as drawing does.
+      if (ctx.tool === "custom" && live.current.tool === PICK)
+        return picking.current?.what === "point" ? snapAt(point, ctx.zoom, [], null)?.point ?? null : null;
       const draft = stores.draft.get();
       const dimension = ctx.tool === "custom" && live.current.tool === DIMENSION;
       const applies = dimension
@@ -182,6 +195,15 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     else api.current.setActiveTool({ type: t as any });
   }, []);
 
+  // An open menu closes when you click anywhere else (another menu, the drawing).
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      for (const d of document.querySelectorAll<HTMLDetailsElement>(".ymd-dropdown[open]")) if (!d.contains(e.target as Node)) d.removeAttribute("open");
+    };
+    document.addEventListener("pointerdown", down, true);
+    return () => document.removeEventListener("pointerdown", down, true);
+  }, []);
+
   // Keys: Ctrl S saves; Esc steps back out of a dimension; Shift makes it horizontal or vertical.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -195,6 +217,12 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         e.preventDefault();
         e.stopPropagation();
         stores.draft.set({ stage: 0, linear: false });
+      }
+      if (e.key === "Escape" && live.current.tool === PICK) {
+        e.preventDefault();
+        e.stopPropagation();
+        endPick();
+        return;
       }
       if (e.key === "Escape" && live.current.tool === TRIM && cutter.current) {
         // Esc: pick another cutter (a second Esc leaves the tool, as Excalidraw does).
@@ -300,10 +328,64 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     return el ? trimAt(el as any, c, p) : null;
   };
 
+  /** Back from picking: the selection tool, with the Transform dialog's selection selected again. */
+  const endPick = () => {
+    picking.current = null;
+    stores.snap.set(null);
+    api.current?.setActiveTool({ type: "selection" });
+    const ids = transformIds.current;
+    if (ids && api.current) api.current.updateScene({ appState: { selectedElementIds: Object.fromEntries(ids.map((id) => [id, true])) } as any });
+  };
+  const transformIds = useRef<string[] | null>(null);
+
+  const startPick = (what: "point" | "elements", then: (t: Target) => void) => {
+    if (!api.current) return;
+    picking.current = { what, then };
+    api.current.setActiveTool({ type: "custom", customType: PICK, locked: true });
+    api.current.setToast({ message: what === "point" ? "Click a point (snaps work). Esc: back." : "Click what to align to. Esc: back.", duration: 2500 });
+  };
+
+  /** What the pick tool picked at 'p': a point, or the outermost group of the element there. */
+  const pickAt = (p: Point) => {
+    const req = picking.current;
+    if (!req) return;
+    if (req.what === "point") {
+      req.then({ kind: "point", point: stores.snap.get()?.point ?? p });
+      endPick();
+      return;
+    }
+    const self = new Set(transformIds.current ?? []);
+    const pool = elementsNow().filter((e: any) => !self.has(e.id) && !e.customData?.ymdraw);
+    let el: any = pickElement(p, pool as any[], 8 / stores.view.get().zoom);
+    // Inside a closed shape counts too.
+    if (!el)
+      el = [...pool].reverse().find((e: any) => {
+        const { pts, closed } = outlineOf(e);
+        if (!closed) return false;
+        let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++)
+          if (pts[i].y > p.y !== pts[j].y > p.y && p.x < ((pts[j].x - pts[i].x) * (p.y - pts[i].y)) / (pts[j].y - pts[i].y) + pts[i].x) inside = !inside;
+        return inside;
+      });
+    if (!el) {
+      api.current?.setToast({ message: "Nothing there: click an element, or Esc.", duration: 2000 });
+      return;
+    }
+    // Its outermost group, as sectionproperties' CompoundGeometry.
+    const outer = el.groupIds.at(-1);
+    const els = outer ? pool.filter((e) => e.groupIds.includes(outer)) : [el];
+    req.then({ kind: "elements", count: els.length, extents: extentsOf(els as any)!, centroid: centroidOf(els as any)! });
+    endPick();
+  };
+
   // The dimension tool: point A, point B, then where the dimension line goes.
   // The trim tool: the cutter, then each piece to remove.
   const onPointerDown = useCallback(
     (activeTool: AppState["activeTool"], state: PointerDownState) => {
+      if (activeTool.type === "custom" && activeTool.customType === PICK) {
+        pickAt({ x: state.origin.x, y: state.origin.y });
+        return;
+      }
       if (activeTool.type === "custom" && activeTool.customType === TRIM && api.current) {
         const p = { x: state.origin.x, y: state.origin.y };
         if (!cutter.current) {
@@ -347,6 +429,10 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const onPointerUpdate = useCallback(
     (payload: { pointer: { x: number; y: number } }) => {
+      if (live.current.tool === PICK) {
+        if (picking.current?.what === "point") snapAt({ x: payload.pointer.x, y: payload.pointer.y }, stores.view.get().zoom, [], null);
+        return;
+      }
       if (live.current.tool === TRIM) {
         if (!cutter.current) return;
         const t = trimCandidate({ x: payload.pointer.x, y: payload.pointer.y });
@@ -420,6 +506,41 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     markDirty(true);
   };
 
+  const openTransform = () => {
+    if (!api.current) return;
+    const selected = api.current.getAppState().selectedElementIds;
+    const els = arraySelection(api.current.getSceneElements(), new Set(Object.keys(selected).filter((id) => selected[id])));
+    if (!els.length) {
+      api.current.setToast({ message: "Select what to transform first.", duration: 2000 });
+      return;
+    }
+    transformIds.current = els.map((e) => e.id);
+    setTransformOf(els.map((e) => e.id));
+  };
+
+  const transformElementsNow = () => {
+    const ids = new Set(transformOf ?? []);
+    return elementsNow().filter((e) => ids.has(e.id));
+  };
+
+  const closeTransform = () => {
+    stores.ghost.set([]);
+    transformIds.current = null;
+    setTransformOf(null);
+    if (live.current.tool === PICK) endPick();
+    focusCanvas();
+  };
+
+  /** Keys go back to the drawing (Ctrl Z, tools) when a dialog closes. */
+  const focusCanvas = () => queueMicrotask(() => (document.querySelector(".excalidraw-container") as HTMLElement | null)?.focus());
+
+  const applyTransformNow = (op: Op, copy: boolean) => {
+    if (!api.current) return;
+    const ids = applyTransform(api.current, transformElementsNow(), op, live.current.scale, copy);
+    api.current.updateScene({ appState: { selectedElementIds: Object.fromEntries(ids.map((id) => [id, true])) } as any });
+    closeTransform();
+  };
+
   const openArray = () => {
     if (!api.current) return;
     const sel = Object.keys(api.current.getAppState().selectedElementIds).filter((id) => api.current!.getAppState().selectedElementIds[id]);
@@ -457,6 +578,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     api.current.updateScene({ appState: { selectedElementIds } as any });
     stores.arrayPreview.set([]);
     setArrayOf(null);
+    focusCanvas();
   };
 
   const openFile = () => {
@@ -480,17 +602,34 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       >
         ↔ Dimension
       </button>
-      <button
-        className={tool === TRIM ? "active" : ""}
-        aria-pressed={tool === TRIM}
-        title="Trim: click the cutter, then each piece to remove. Esc: another cutter."
-        onClick={() => chooseTool(tool === TRIM ? "selection" : TRIM)}
-      >
-        ✂ Trim
-      </button>
-      <button title="Array: copies of the selection along x or y" onClick={openArray}>
-        ⋯ Array
-      </button>
+      <details className="ymd-dropdown ymd-modify" ref={modifyMenu}>
+        <summary className={tool === TRIM ? "active" : ""} title="Modify: trim, transform, array">
+          Modify{tool === TRIM ? ": Trim" : ""}
+        </summary>
+        <div className="ymd-menu ymd-cmd-menu">
+          {[
+            { label: "Trim", icon: "✂", hint: "Click the cutter, then each piece to remove", run: () => chooseTool(tool === TRIM ? "selection" : TRIM), on: tool === TRIM },
+            { label: "Transform", icon: "⟲", hint: "Move, rotate, mirror or align the selection", run: openTransform, on: false },
+            { label: "Array", icon: "⋯", hint: "Copies of the selection along x or y", run: openArray, on: false },
+          ].map((c) => (
+            <button
+              key={c.label}
+              className={c.on ? "active" : ""}
+              aria-pressed={c.on}
+              onClick={() => {
+                modifyMenu.current?.removeAttribute("open");
+                c.run();
+              }}
+            >
+              <span className="ymd-cmd-icon">{c.icon}</span>
+              <span>
+                <b>{c.label}</b>
+                <small>{c.hint}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </details>
       <details className="ymd-dropdown ymd-linetypes" ref={linetypeMenu}>
         <summary title="Linetype and lineweight: for the selection, and for new lines">
           {shownLinetype === "mixed" ? (
@@ -612,7 +751,24 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false } }}
         autoFocus
       />
-      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} scale={scale} />
+      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} scale={scale} />
+      {transformOf && (() => {
+        const els = transformElementsNow();
+        const ext = extentsOf(els.filter((e: any) => !e.customData?.ymdraw) as any) ?? extentsOf(els as any);
+        if (!ext) return null;
+        return (
+          <TransformDialog
+            scale={scale}
+            count={els.length}
+            selfExtents={ext}
+            selfCentroid={centroidOf(els.filter((e: any) => !e.customData?.ymdraw) as any) ?? boxCenter(ext)}
+            onPreview={(op) => stores.ghost.set(op ? ghostOf(els, op) : [])}
+            onApply={applyTransformNow}
+            onPick={startPick}
+            onCancel={closeTransform}
+          />
+        );
+      })()}
       {arrayOf && (
         <ArrayDialog
           scale={scale}
@@ -622,6 +778,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
           onCancel={() => {
             stores.arrayPreview.set([]);
             setArrayOf(null);
+            focusCanvas();
           }}
         />
       )}
