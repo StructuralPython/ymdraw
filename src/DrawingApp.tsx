@@ -23,7 +23,11 @@ import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind 
 import { createStore } from "./store";
 import { readDrawing, writeDrawing, type Drawing } from "./svgFile";
 import { setLineDashResolver } from "@excalidraw/element";
-import { setStrokeWidthPresets } from "@excalidraw/common";
+import { ROUNDNESS, setDragCopyKey, setStrokeWidthPresets } from "@excalidraw/common";
+import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
+import { baseOf, moveSnap, ortho, shapeFromSize, SIZE_FIELDS, type Shape, type SizeTool } from "./precise";
+import { sized } from "./sized";
+import { COMMAND_KEYS, installShortcuts, KEY_OF, withKey, type Command } from "./shortcuts";
 import { mmOf, parseWeight, PENS, pxOf, reweigh, takesWeight, WEIGHT_KEYS, weightsPx, type WeightKey, type Weights } from "./lineweights";
 import { dashPx, LINETYPES, linetypeOf, resolveDash, takesLinetype, withLinetype } from "./linetypes";
 import "./ymdraw.css";
@@ -33,6 +37,10 @@ const newLinetype = { id: "continuous" };
 const dashedAs = () => (newLinetype.id === "continuous" ? "hidden" : newLinetype.id);
 // Excalidraw draws non-solid strokes with ymdraw's AEC patterns. Set before the first render: shapes are cached.
 setLineDashResolver((el) => resolveDash(el as any, dashedAs()));
+// Alt held means snaps off (Alternate points), so copying a drag is Ctrl (more Control).
+setDragCopyKey("ctrlOrCmd");
+// Single-key commands, AutoCAD style (shortcuts.ts).
+installShortcuts();
 
 const DIMENSION = "dimension";
 const LEADER_TOOL = "leader";
@@ -111,10 +119,22 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     [],
   );
   const shift = useRef(false);
+  /** The single-key commands' actions, as of the last render (shortcuts.ts). */
+  const commands = useRef<{ run: (c: Command) => void; busy: () => boolean }>({ run: () => {}, busy: () => true });
+  /** Alt held: no snapping, for as long as it is held. */
+  const altHeld = useRef(false);
+  /** Where a move of the selection started (its base point is found from here). */
+  const moveOrigin = useRef<Point | null>(null);
+  /** The moving selection's own point nearest the grab, found before anything moves. */
+  const moveBase = useRef<Point | null>(null);
+  /** The scene as it was when the move started: copied, as Excalidraw moves elements in place. */
+  const moveScene = useRef<readonly unknown[]>([]);
   // Leaders and callouts: the frame new ones get, and the note being typed (tip and elbow placed).
   const [frame, setFrame] = useState<Frame>("none");
   const frameRef = useRef<Frame>("none");
   const [note, setNote] = useState<{ tip: Snap; elbow: Point; frame: Frame } | null>(null);
+  // Ctrl click with a drawing tool: the box that asks for the shape's size.
+  const [sizeBox, setSizeBox] = useState<{ tool: SizeTool; at: Point } | null>(null);
   const noteRef = useRef(note);
   noteRef.current = note;
   /** Where elements meet: derived from the drawing, kept up to date on every change (never saved). */
@@ -143,7 +163,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   const snapAt = useCallback(
     (p: Point, zoom: number, exclude: Exclude[], from: Point | null) => {
       const { snapOn, kinds } = live.current;
-      const s = snapOn ? findSnap(p, elementsNow() as any, { zoom, kinds, exclude, from }) : null;
+      const s = snapOn && !altHeld.current ? findSnap(p, elementsNow() as any, { zoom, kinds, exclude, from }) : null;
       stores.snap.set(s);
       return s;
     },
@@ -164,6 +184,29 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         }
         return snapAt(point, ctx.zoom, [], null)?.point ?? null;
       }
+      if ((ctx.event as any)?.altKey !== undefined) altHeld.current = Boolean((ctx.event as any).altKey);
+      const shiftKey = Boolean((ctx.event as any)?.shiftKey);
+      // Moving the selection: its base point lands on what the pointer snaps to (precise.ts).
+      if (ctx.tool === "selection" && !ctx.linearEditing && api.current) {
+        stores.snap.set(null);
+        if (ctx.phase === "down") {
+          moveOrigin.current = point;
+          moveBase.current = null;
+          moveScene.current = elementsNow().map((e) => ({ ...e }));
+        }
+        if (ctx.phase !== "drag" || !moveOrigin.current) return null;
+        const st = api.current.getAppState() as any;
+        const moving = new Set(Object.keys(st.selectedElementIds).filter((id) => st.selectedElementIds[id]));
+        if (!moving.size) return null;
+        // The base, on the first drag event: nothing has moved yet, and a Ctrl-drag
+        // hasn't yet swapped the selection for the copies (new ids, not in the snapshot).
+        moveBase.current ??= baseOf(moveOrigin.current, moveScene.current as any, moving, ctx.zoom);
+        if (altHeld.current || !live.current.snapOn) return null;
+        if (st.isResizing || st.isRotating || st.selectionElement || st.editingTextElement) return null;
+        const m = moveSnap(moveOrigin.current, point, elementsNow() as any, moving, { zoom: ctx.zoom, kinds: live.current.kinds }, moveBase.current);
+        stores.snap.set(m?.target ?? null);
+        return m?.pointer ?? null;
+      }
       const draft = stores.draft.get();
       const dimension = ctx.tool === "custom" && live.current.tool === DIMENSION;
       const applies = dimension
@@ -181,9 +224,20 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         const el = elementsNow().find((e) => e.id === id);
         if (el && pointIndex !== null && pointIndex >= 1) from = linePoints(el as any)[pointIndex - 1] ?? null;
       }
-      if (ctx.linearEditing) exclude.push({ elementId: ctx.linearEditing.id, indices: ctx.linearEditing.pointIndices });
+      if (ctx.linearEditing) {
+        exclude.push({ elementId: ctx.linearEditing.id, indices: ctx.linearEditing.pointIndices });
+        // One point dragged: from its neighbour (for a perpendicular, and for Shift).
+        const el = elementsNow().find((e) => e.id === ctx.linearEditing!.id);
+        if (el && ctx.linearEditing.pointIndices.length === 1) {
+          const pts = linePoints(el as any), i = ctx.linearEditing.pointIndices[0];
+          from = pts[i - 1] ?? pts[i + 1] ?? null;
+        }
+      }
       if (dimension && draft?.stage === 1 && draft.a) from = draft.a.point;
-      return snapAt(point, ctx.zoom, exclude, from)?.point ?? null;
+      const snapped = snapAt(point, ctx.zoom, exclude, from)?.point ?? null;
+      // Shift: a line's next point, or a dragged point, goes straight across or straight up.
+      if (shiftKey && from && !dimension && (ctx.newElement || ctx.linearEditing)) return ortho(snapped ?? point, from);
+      return snapped;
     },
     [snapAt, stores],
   );
@@ -229,6 +283,24 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "Shift") shift.current = true;
+      if (e.key === "Alt") {
+        altHeld.current = true;
+        stores.snap.set(null);
+      }
+      // Single-key commands: not while typing, in a dialog, or mid-shape.
+      const cmd = COMMAND_KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName));
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && !typing && api.current) {
+        const st = api.current.getAppState() as any;
+        const free = !commands.current.busy() && !st.openDialog && !st.editingTextElement && !st.newElement && !st.multiElement;
+        if (free && cmd) {
+          e.preventDefault();
+          e.stopPropagation();
+          commands.current.run(cmd);
+          return;
+        }
+        if (free && e.key.toLowerCase() === "o") lastRound = "ellipse"; // Excalidraw's own O: the size box asks for a and b
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         e.stopPropagation();
@@ -271,6 +343,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     };
     const up = (e: KeyboardEvent) => {
       if (e.key === "Shift") shift.current = false;
+      if (e.key === "Alt") altHeld.current = false;
     };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
@@ -279,6 +352,30 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       window.removeEventListener("keyup", up, true);
     };
   }, [save, stores]);
+
+  // Ctrl click with a drawing tool: type the size (precise.ts) instead of dragging it out.
+  useEffect(() => {
+    const blur = () => (altHeld.current = false);
+    const down = (e: PointerEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.button !== 0 || !api.current || !(e.target instanceof HTMLCanvasElement)) return;
+      const st = api.current.getAppState();
+      const t = st.activeTool.type as string;
+      if (!["line", "rectangle", "diamond", "ellipse"].includes(t) || (st as any).multiElement) return;
+      e.preventDefault();
+      e.stopPropagation(); // Excalidraw doesn't start a shape
+      const z = st.zoom.value;
+      const raw = { x: (e.clientX - st.offsetLeft) / z - st.scrollX, y: (e.clientY - st.offsetTop) / z - st.scrollY };
+      const s = stores.snap.get(); // the snap marker shown under the pointer
+      const at = s && !altHeld.current && Math.hypot(s.point.x - raw.x, s.point.y - raw.y) < 24 / z ? s.point : raw;
+      setSizeBox({ tool: t as SizeTool, at });
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("blur", blur);
+    };
+  }, [stores]);
 
   const onChange = useCallback(
     (elements: readonly any[], appState: AppState) => {
@@ -598,6 +695,36 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     addElements(api.current, buildLeader(newLeader(n.tip.point, n.elbow, n.frame, anchor), undefined, text.replace(/\s+$/, "")));
   };
 
+  /** A shape of the size typed, in the current style; selected, and the tool stays on if it was locked. */
+  const commitSize = (shape: Shape) => {
+    setSizeBox(null);
+    focusCanvas();
+    if (!api.current) return;
+    const st = api.current.getAppState() as any;
+    const boxy = shape.type === "rectangle" || shape.type === "diamond";
+    const [el] = sized(
+      convertToExcalidrawElements(
+        [
+          {
+            ...shape,
+            strokeColor: st.currentItemStrokeColor,
+            backgroundColor: st.currentItemBackgroundColor,
+            fillStyle: st.currentItemFillStyle,
+            strokeWidth: st.currentItemStrokeWidth,
+            strokeStyle: st.currentItemStrokeStyle,
+            roughness: st.currentItemRoughness,
+            opacity: st.currentItemOpacity,
+            roundness: boxy && st.currentItemRoundness === "round" ? { type: ROUNDNESS.ADAPTIVE_RADIUS } : null,
+          } as any,
+        ],
+        { regenerateIds: true },
+      ) as any[],
+    );
+    addElements(api.current, [el]);
+    api.current.updateScene({ appState: { selectedElementIds: { [el.id]: true } } as any });
+    if (!st.activeTool.locked) api.current.setActiveTool({ type: "selection" });
+  };
+
   /** The Leader tool, with the frame its notes get. */
   const chooseLeader = (f: Frame) => {
     setFrame(f);
@@ -665,17 +792,42 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     input.click();
   };
 
+  commands.current = {
+    busy: () => !!(sizeBox || note || transformOf || arrayOf || askScale),
+    run: (c) => {
+      for (const m of [annotateMenu, modifyMenu]) m.current?.removeAttribute("open");
+      if (c === "circle") {
+        lastRound = "circle";
+        chooseTool("ellipse");
+      } else if (c === "dimension") chooseTool(DIMENSION);
+      else if (c === "leader") {
+        // Q, again and again: Leader, Callout, Tag.
+        const order: Frame[] = ["none", "box", "circle"];
+        chooseLeader(tool === LEADER_TOOL ? order[(order.indexOf(frame) + 1) % 3] : "none");
+      } else if (c === "trim") chooseTool(TRIM);
+      else if (c === "move") openTransform();
+      else if (c === "array") openArray();
+      else if (c === "snaps") {
+        const on = !snapOn;
+        setSnapOn(on);
+        if (!on) stores.snap.set(null);
+        api.current?.setToast({ message: on ? "Snaps on" : "Snaps off", duration: 1200 });
+      }
+    },
+  };
+
   const renderTopRightUI = () => (
     <div className="ymd-bar">
       <details className="ymd-dropdown ymd-annotate" ref={annotateMenu}>
-        <summary className={tool === DIMENSION || tool === LEADER_TOOL ? "active" : ""} title="Annotate: dimensions, leaders and callouts">
+        <summary className={tool === DIMENSION || tool === LEADER_TOOL ? "active" : ""} title="Annotate: dimensions (D), leaders, callouts and tags (Q)">
           Annotate{tool === DIMENSION ? ": Dimension" : tool === LEADER_TOOL ? `: ${FRAMES[frame].label}` : ""}
         </summary>
         <div className="ymd-menu ymd-cmd-menu">
           {[
-            { label: "Dimension", icon: "↔", hint: "Two points, then place the line. Shift: horizontal or vertical", run: () => chooseTool(tool === DIMENSION ? "selection" : DIMENSION), on: tool === DIMENSION },
-            ...(["none", "box", "circle"] as Frame[]).map((f) => ({
+            { label: "Dimension", key: KEY_OF.dimension, icon: "↔", hint: "Two points, then place the line. Shift: horizontal or vertical", run: () => chooseTool(tool === DIMENSION ? "selection" : DIMENSION), on: tool === DIMENSION },
+            ...(["none", "box", "circle"] as Frame[]).map((f, i) => ({
               label: FRAMES[f].label,
+              key: Array(i + 1).fill(KEY_OF.leader).join(" "),
               icon: FRAMES[f].icon,
               hint: FRAMES[f].hint,
               run: () => (tool === LEADER_TOOL && frame === f ? chooseTool("selection") : chooseLeader(f)),
@@ -696,19 +848,20 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
                 <b>{c.label}</b>
                 <small>{c.hint}</small>
               </span>
+              <kbd className="ymd-kbd" title={`Shortcut: ${c.key}`}>{c.key}</kbd>
             </button>
           ))}
         </div>
       </details>
       <details className="ymd-dropdown ymd-modify" ref={modifyMenu}>
-        <summary className={tool === TRIM ? "active" : ""} title="Modify: trim, transform, array">
+        <summary className={tool === TRIM ? "active" : ""} title="Modify: trim (T), transform (M), array (A)">
           Modify{tool === TRIM ? ": Trim" : ""}
         </summary>
         <div className="ymd-menu ymd-cmd-menu">
           {[
-            { label: "Trim", icon: "✂", hint: "Click the cutter, then each piece to remove", run: () => chooseTool(tool === TRIM ? "selection" : TRIM), on: tool === TRIM },
-            { label: "Transform", icon: "⟲", hint: "Move, rotate, mirror or align the selection", run: openTransform, on: false },
-            { label: "Array", icon: "⋯", hint: "Copies of the selection along x or y", run: openArray, on: false },
+            { label: "Trim", key: KEY_OF.trim, icon: "✂", hint: "Click the cutter, then each piece to remove", run: () => chooseTool(tool === TRIM ? "selection" : TRIM), on: tool === TRIM },
+            { label: "Transform", key: KEY_OF.move, icon: "⟲", hint: "Move, rotate, mirror or align the selection", run: openTransform, on: false },
+            { label: "Array", key: KEY_OF.array, icon: "⋯", hint: "Copies of the selection along x or y", run: openArray, on: false },
           ].map((c) => (
             <button
               key={c.label}
@@ -724,6 +877,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
                 <b>{c.label}</b>
                 <small>{c.hint}</small>
               </span>
+              <kbd className="ymd-kbd" title={`Shortcut: ${c.key}`}>{c.key}</kbd>
             </button>
           ))}
         </div>
@@ -776,7 +930,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         </div>
       </details>
       <details className="ymd-dropdown ymd-snaps">
-        <summary className={snapOn ? "active" : ""} title="Object snaps">
+        <summary className={snapOn ? "active" : ""} title={withKey("Object snaps: on or off", KEY_OF.snaps) + ". Hold Alt: off while dragging"}>
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
             <rect x="4" y="4" width="6" height="6" />
             <path d="M7 0v3M7 11v3M0 7h3M11 7h3" />
@@ -785,7 +939,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         </summary>
         <div className="ymd-menu">
           <label>
-            <input type="checkbox" checked={snapOn} onChange={(e) => setSnapOn(e.target.checked)} /> Snap to objects
+            <input type="checkbox" checked={snapOn} onChange={(e) => setSnapOn(e.target.checked)} /> Snap to objects <kbd className="ymd-kbd">{KEY_OF.snaps}</kbd>
           </label>
           <label title="Where elements meet (joints), found from the drawing">
             <input
@@ -849,6 +1003,19 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false } }}
         autoFocus
       />
+      {sizeBox && (
+        <SizeBox
+          tool={sizeBox.tool}
+          at={sizeBox.at}
+          view={stores.view.get()}
+          scale={scale}
+          onCommit={commitSize}
+          onCancel={() => {
+            setSizeBox(null);
+            focusCanvas();
+          }}
+        />
+      )}
       {note && (
         <NoteBox
           at={note.elbow}
@@ -984,5 +1151,95 @@ function NoteBox({ at, side, view, frame, onCommit, onCancel }: {
       />
       <small>Enter · Shift Enter: new line · Esc</small>
     </div>
+  );
+}
+
+let lastRound: "circle" | "ellipse" = "circle";
+
+/** Ctrl click with a drawing tool: the size of the shape, typed (world lengths, in the drawing's unit). */
+function SizeBox({ tool, at, view, scale, onCommit, onCancel }: {
+  tool: SizeTool;
+  at: Point;
+  view: View;
+  scale: DrawingScale;
+  onCommit: (shape: Shape) => void;
+  onCancel: () => void;
+}) {
+  const [round, setRound] = useState<"circle" | "ellipse">(lastRound);
+  const kind = tool === "ellipse" ? round : tool;
+  const [values, setValues] = useState<Record<string, string>>({ angle: "0" });
+  const [error, setError] = useState("");
+  const first = useRef<HTMLInputElement>(null);
+  // Opened on a pointer down; Excalidraw would focus its canvas on the pointer up: take it back.
+  useEffect(() => {
+    const take = () => setTimeout(() => first.current?.focus(), 0);
+    take();
+    window.addEventListener("pointerup", take, { capture: true, once: true });
+    return () => window.removeEventListener("pointerup", take, { capture: true });
+  }, [kind]);
+  const commit = () => {
+    const shape = shapeFromSize(kind, at, values, scale);
+    if (typeof shape === "string") setError(shape);
+    else onCommit(shape);
+  };
+  const x = (at.x + view.scrollX) * view.zoom, y = (at.y + view.scrollY) * view.zoom;
+  const unit = scale.unit === "ft-in" ? "ft-in" : scale.unit;
+  const title = { line: "Line", rectangle: "Rectangle", diamond: "Diamond", circle: "Circle", ellipse: "Ellipse" }[kind];
+  return (
+    <form
+      className="ymd-note ymd-size"
+      aria-label={`${title} size`}
+      // Below-right of the point; above it when low on the screen.
+      style={{ left: x, top: y, transform: y > window.innerHeight - 260 ? "translate(14px, calc(-100% - 14px))" : "translate(14px, 14px)" }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        commit();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      <b>
+        {title} <small>· {tool === "line" || tool === "rectangle" || tool === "diamond" ? "from" : "centred on"} the point clicked · {unit}</small>
+      </b>
+      {tool === "ellipse" && (
+        <div className="ymd-size-kind" role="group" aria-label="Shape">
+          {(["circle", "ellipse"] as const).map((k) => (
+            <label key={k}>
+              <input
+                type="radio"
+                checked={round === k}
+                onChange={() => {
+                  setRound(k);
+                  lastRound = k;
+                  setError("");
+                }}
+              />{" "}
+              {k === "circle" ? "Circle" : "Ellipse"}
+            </label>
+          ))}
+        </div>
+      )}
+      {SIZE_FIELDS[kind].map((f, i) => (
+        <label key={`${kind}-${f.key}`}>
+          <span>{f.label}</span>
+          <input
+            ref={i === 0 ? first : undefined}
+            value={values[f.key] ?? ""}
+            onChange={(e) => {
+              setValues({ ...values, [f.key]: e.target.value });
+              setError("");
+            }}
+          />
+        </label>
+      ))}
+      {error && <p className="ymd-error">{error}</p>}
+      <small>Enter · Tab: next · Esc</small>
+      <button type="submit" hidden />
+    </form>
   );
 }
