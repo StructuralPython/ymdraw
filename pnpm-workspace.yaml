@@ -1,0 +1,9 @@
+saveExact: true
+
+# don't install package versions published less than 7 days ago (in minutes)
+minimumReleaseAge: 10080
+
+# dependencies allowed to run install scripts (pnpm blocks them by default)
+allowBuilds:
+  "@parcel/watcher": true
+  esbuild: true

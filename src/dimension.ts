@@ -1,0 +1,84 @@
+/**
+ * A linear dimension's geometry, from the two points it measures and the point
+ * it is placed through. Aligned: along A→B. Linear: horizontal or vertical,
+ * whichever the placing point says, as CAD's DIMLINEAR does.
+ * Lengths here are scene pixels (paper): see scale.ts.
+ */
+import type { Point } from "./snap";
+import { MM_PER_PX } from "./scale";
+
+export type DimensionMode = "aligned" | "linear";
+
+/** Paper sizes, in scene pixels. */
+export const DIM = {
+  gap: 1 / MM_PER_PX, // between the object and an extension line
+  beyond: 1.5 / MM_PER_PX, // extension line past the dimension line
+  textGap: 1 / MM_PER_PX, // dimension line to text
+  arrowLength: 2.5 / MM_PER_PX, // a solid arrowhead, as in CAD
+  arrowWidth: 1 / MM_PER_PX,
+  fontSize: 13,
+};
+
+export interface DimensionGeometry {
+  /** Extension lines, from near the object to past the dimension line. */
+  ext: [[Point, Point], [Point, Point]];
+  /** The dimension line, between the arrowheads. */
+  line: [Point, Point];
+  /** The two arrowheads, as triangles: tip, then the two corners of the base. */
+  arrows: [[Point, Point, Point], [Point, Point, Point]];
+  /** The measured length (scene px). */
+  length: number;
+  /** The text's centre and its angle (radians, kept readable: between -90° and 90°). */
+  text: { at: Point; angle: number };
+}
+
+const add = (p: Point, v: Point, k = 1): Point => ({ x: p.x + v.x * k, y: p.y + v.y * k });
+const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
+const dot = (a: Point, b: Point) => a.x * b.x + a.y * b.y;
+
+/** The direction a linear dimension measures in: x when C is above or below the span of A and B. */
+export function linearDirection(a: Point, b: Point, c: Point): Point {
+  const inX = c.x >= Math.min(a.x, b.x) && c.x <= Math.max(a.x, b.x);
+  const inY = c.y >= Math.min(a.y, b.y) && c.y <= Math.max(a.y, b.y);
+  if (inX && !inY) return { x: 1, y: 0 };
+  if (inY && !inX) return { x: 0, y: 1 };
+  // Outside both spans (or inside both): by the larger extent.
+  return Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? { x: 1, y: 0 } : { x: 0, y: 1 };
+}
+
+export function dimensionGeometry(a: Point, b: Point, c: Point, mode: DimensionMode): DimensionGeometry | null {
+  let u: Point;
+  if (mode === "aligned") {
+    const d = sub(b, a);
+    const len = Math.hypot(d.x, d.y);
+    if (len < 1e-6) return null;
+    u = { x: d.x / len, y: d.y / len };
+  } else {
+    u = linearDirection(a, b, c);
+  }
+  const n = { x: -u.y, y: u.x };
+  // The dimension line passes through C, along u.
+  const offA = dot(sub(c, a), n), offB = dot(sub(c, b), n);
+  const pa = add(a, n, offA), pb = add(b, n, offB);
+  const length = Math.abs(dot(sub(b, a), u));
+  if (length < 1e-6) return null;
+  const extOf = (p: Point, off: number): [Point, Point] => {
+    const s = Math.sign(off) || 1;
+    return Math.abs(off) <= DIM.gap ? [add(p, n, off), add(p, n, off + s * DIM.beyond)] : [add(p, n, s * DIM.gap), add(p, n, off + s * DIM.beyond)];
+  };
+  // Text above the line (on the side away from the measured points), upright.
+  let angle = Math.atan2(u.y, u.x);
+  if (angle > Math.PI / 2 + 1e-9) angle -= Math.PI;
+  if (angle <= -Math.PI / 2 + 1e-9) angle += Math.PI;
+  const up = { x: Math.sin(angle), y: -Math.cos(angle) }; // screen "up" for text at this angle
+  const middle = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+  const at = add(middle, up, DIM.textGap + DIM.fontSize * 0.62);
+  // Arrowheads point outwards to the extension lines, from inside the dimension line.
+  const along = { x: (pb.x - pa.x) / length, y: (pb.y - pa.y) / length };
+  const head = (tip: Point, inward: Point): [Point, Point, Point] => {
+    const base = add(tip, inward, DIM.arrowLength);
+    return [tip, add(base, n, DIM.arrowWidth / 2), add(base, n, -DIM.arrowWidth / 2)];
+  };
+  const arrows: [[Point, Point, Point], [Point, Point, Point]] = [head(pa, along), head(pb, { x: -along.x, y: -along.y })];
+  return { ext: [extOf(a, offA), extOf(b, offB)], line: [pa, pb], arrows, length, text: { at, angle } };
+}

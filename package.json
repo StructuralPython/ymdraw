@@ -1,0 +1,31 @@
+{
+  "name": "ymdraw",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Drawings to scale for YmStudio: Excalidraw with object snaps, a drawing scale and dimensions",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5180",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "link:../excalidraw-ym/packages/excalidraw",
+    "@excalidraw/common": "link:../excalidraw-ym/packages/common",
+    "@excalidraw/element": "link:../excalidraw-ym/packages/element",
+    "@excalidraw/math": "link:../excalidraw-ym/packages/math",
+    "react": "19.0.0",
+    "react-dom": "19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.0.10",
+    "@types/react-dom": "19.0.4",
+    "@vitejs/plugin-react": "4.3.4",
+    "sass": "1.85.1",
+    "typescript": "5.9.3",
+    "vite": "5.4.21",
+    "vitest": "3.0.6"
+  }
+}

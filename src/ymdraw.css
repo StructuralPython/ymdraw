@@ -1,0 +1,41 @@
+.ymd-editor { position: relative; height: 100%; }
+.ymd-loading { display: grid; place-items: center; height: 100%; font: 15px Inter, system-ui, sans-serif; color: #5d6470; }
+
+.ymd-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; overflow: visible; }
+.ymd-marker rect, .ymd-marker polygon, .ymd-marker circle, .ymd-marker path { fill: none; stroke: #00a862; stroke-width: 2; }
+.ymd-marker text { font: 600 11px Inter, system-ui, sans-serif; fill: #006b3e; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.ymd-preview { stroke: #00a862; stroke-width: 1.25; stroke-dasharray: 5 4; }
+.ymd-preview-text { font: 600 12px "Liberation Sans", Arial, sans-serif; fill: #006b3e; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+
+.ymd-bar { display: flex; gap: 6px; align-items: center; font: 500 13px Inter, system-ui, sans-serif; }
+.ymd-bar > button, .ymd-snaps > summary {
+  height: 36px; padding: 0 12px; border-radius: 8px; border: 0; cursor: pointer; list-style: none;
+  display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  background: var(--island-bg-color, #fff); color: var(--text-primary-color, #1b1b1f);
+  box-shadow: var(--shadow-island, 0 0 0 1px #e9ecef, 0 1px 3px rgba(0,0,0,.08));
+  font: inherit;
+}
+.ymd-snaps > summary::-webkit-details-marker { display: none; }
+.ymd-bar > button:hover, .ymd-snaps > summary:hover { background: var(--button-hover-bg, #f1f0ff); }
+.ymd-bar > button.active, .ymd-snaps > summary.active { background: #e3f6ec; color: #006b3e; }
+.ymd-bar > button.primary { background: #00a862; color: #fff; }
+.ymd-snaps { position: relative; }
+.ymd-menu {
+  position: absolute; right: 0; top: 42px; z-index: 10; min-width: 190px; padding: 8px 10px; border-radius: 8px;
+  background: #fff; box-shadow: 0 4px 14px rgba(20, 24, 30, .16); display: grid; gap: 4px;
+}
+.ymd-menu label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.ymd-menu hr { border: 0; border-top: 1px solid #e4e0ea; margin: 4px 0; width: 100%; }
+
+.ymd-backdrop { position: absolute; inset: 0; z-index: 20; background: rgba(20, 24, 30, .25); display: grid; place-items: center; }
+.ymd-dialog { background: #fff; border-radius: 10px; padding: 18px 20px; width: min(380px, 92vw); display: grid; gap: 10px; font: 14px Inter, system-ui, sans-serif; box-shadow: 0 10px 30px rgba(20, 24, 30, .2); }
+.ymd-dialog h2 { margin: 0 0 4px; font-size: 17px; }
+.ymd-dialog label { display: grid; gap: 3px; }
+.ymd-dialog label span { font-size: 12px; color: #5d6470; }
+.ymd-dialog input, .ymd-dialog select { height: 32px; padding: 0 8px; border: 1px solid #d6d3dc; border-radius: 6px; font: inherit; }
+.ymd-dialog input[aria-invalid="true"] { border-color: #d24b4b; }
+.ymd-hint { margin: 0; font-size: 12.5px; color: #5d6470; }
+.ymd-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ymd-actions button { height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid #d6d3dc; background: #fff; font: inherit; cursor: pointer; }
+.ymd-actions button.primary { background: #00a862; border-color: #00a862; color: #fff; }
+.ymd-actions button:disabled { opacity: .5; cursor: default; }
