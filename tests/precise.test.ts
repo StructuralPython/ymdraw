@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { moveSnap, ortho, shapeFromSize } from "../src/precise";
+import { sceneLength, type DrawingScale } from "../src/scale";
+import { SNAP_KINDS } from "../src/snap";
+
+const ALL_KINDS = new Set(SNAP_KINDS.map((k) => k.kind));
+
+const m50: DrawingScale = { paper: 1, world: 50, unit: "m", precision: 2 };
+const ftin: DrawingScale = { paper: 1, world: 96, unit: "ft-in", precision: 4 };
+const px = (mm: number, s = m50) => sceneLength(mm, s);
+
+describe("Shift: orthogonal", () => {
+  it("goes straight across or straight up, whichever is nearer", () => {
+    expect(ortho({ x: 110, y: 13 }, { x: 0, y: 0 })).toEqual({ x: 110, y: 0 });
+    expect(ortho({ x: -9, y: -80 }, { x: 0, y: 0 })).toEqual({ x: 0, y: -80 });
+  });
+});
+
+describe("moving by a base point", () => {
+  const base = { angle: 0, isDeleted: false } as any;
+  const beam = { ...base, id: "beam", type: "line", x: 0, y: 100, width: 400, height: 0, points: [[0, 0], [400, 0]] };
+  const joist = { ...base, id: "joist", type: "line", x: 50, y: 0, width: 0, height: 60, points: [[0, 0], [0, 60]] };
+  it("the grabbed end lands exactly on the beam", () => {
+    // Grabbed 3 px from the joist's bottom end; dropped 4 px from the beam's end.
+    const m = moveSnap({ x: 52, y: 57 }, { x: 396, y: 103 }, [beam, joist], new Set(["joist"]), { zoom: 1, kinds: ALL_KINDS });
+    expect(m!.base).toEqual({ x: 50, y: 60 });
+    expect(m!.target.point).toEqual({ x: 400, y: 100 });
+    // The pointer that puts the joist's end there: origin + (target − base).
+    expect(m!.pointer).toEqual({ x: 52 + 350, y: 57 + 40 });
+  });
+  it("nothing to snap to: no change", () => {
+    expect(moveSnap({ x: 52, y: 57 }, { x: 700, y: 700 }, [beam, joist], new Set(["joist"]), { zoom: 1, kinds: ALL_KINDS })).toBeNull();
+  });
+  it("never snaps to what is moving", () => {
+    const m = moveSnap({ x: 50, y: 30 }, { x: 52, y: 31 }, [beam, joist], new Set(["joist"]), { zoom: 1, kinds: ALL_KINDS });
+    expect(m).toBeNull();
+  });
+});
+
+describe("sizes typed", () => {
+  const at = { x: 100, y: 200 };
+  it("a line: length and angle, counter-clockwise from →, y up", () => {
+    const l = shapeFromSize("line", at, { length: "5", angle: "90" }, m50) as any;
+    expect(l.points[1][0]).toBe(0);
+    expect(l.points[1][1]).toBeCloseTo(-px(5000));
+    const flat = shapeFromSize("line", at, { length: "12'", angle: "" }, ftin) as any;
+    expect(flat.points[1]).toEqual([px(12 * 304.8, ftin), 0]);
+  });
+  it("a rectangle from its corner: width right, height up; negative goes the other way", () => {
+    const r = shapeFromSize("rectangle", at, { width: "4", height: "2" }, m50) as any;
+    expect(r).toMatchObject({ type: "rectangle", x: 100, width: px(4000), height: px(2000) });
+    expect(r.y).toBeCloseTo(200 - px(2000));
+    const neg = shapeFromSize("rectangle", at, { width: "-4", height: "-2" }, m50) as any;
+    expect(neg.x).toBeCloseTo(100 - px(4000));
+    expect(neg.y).toBe(200);
+  });
+  it("a circle by its diameter, an ellipse by a and b, centred on the point", () => {
+    const c = shapeFromSize("circle", at, { diameter: "600mm" }, m50) as any;
+    expect(c.width).toBeCloseTo(px(600));
+    expect(c.x + c.width / 2).toBeCloseTo(100);
+    const e = shapeFromSize("ellipse", at, { a: "2", b: "1" }, m50) as any;
+    expect([e.width, e.height].map((v: number) => +v.toFixed(6))).toEqual([+(2 * px(2000)).toFixed(6), +(2 * px(1000)).toFixed(6)]);
+    expect(e.y + e.height / 2).toBeCloseTo(200);
+  });
+  it("says what's wrong", () => {
+    expect(shapeFromSize("line", at, { length: "" }, ftin)).toMatch(/Length: type a length, e.g. 12'-6"/);
+    expect(shapeFromSize("circle", at, { diameter: "0" }, m50)).toMatch(/can't be zero/);
+    expect(shapeFromSize("rectangle", at, { width: "3", height: "0" }, m50)).toMatch(/Height can't be zero/);
+    expect(shapeFromSize("line", at, { length: "3", angle: "north" }, m50)).toMatch(/Angle/);
+  });
+});
