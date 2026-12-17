@@ -35,16 +35,17 @@ function Marker({ kind, x, y }: { kind: SnapKind; x: number; y: number }) {
   );
 }
 
-export function Overlay({ view, snap, draft, nodes, trim, array, scale }: {
+export function Overlay({ view, snap, draft, nodes, trim, array, ghost, scale }: {
   view: Store<View>;
   snap: Store<Snap | null>;
   draft: Store<DimensionDraft>;
   nodes: Store<NodeMark[]>;
   trim: Store<TrimView>;
   array: Store<Box[]>;
+  ghost: Store<Point[][]>;
   scale: DrawingScale;
 }) {
-  const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes), tr = useStore(trim), boxes = useStore(array);
+  const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes), tr = useStore(trim), boxes = useStore(array), ghosts = useStore(ghost);
   const sx = (p: Point) => (p.x + v.scrollX) * v.zoom, sy = (p: Point) => (p.y + v.scrollY) * v.zoom;
   let preview = null;
   if (d?.stage === 1 && d.a && d.cursor) {
@@ -79,6 +80,9 @@ export function Overlay({ view, snap, draft, nodes, trim, array, scale }: {
         />
       )}
       {tr.waste && <polyline className="ymd-waste" points={tr.waste.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />}
+      {ghosts.map((g, i) => (
+        <polyline key={`g${i}`} className="ymd-ghost" points={g.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />
+      ))}
       {boxes.map((b, i) => (
         <rect key={`a${i}`} className="ymd-array" x={sx(b)} y={sy(b)} width={b.w * v.zoom} height={b.h * v.zoom} />
       ))}

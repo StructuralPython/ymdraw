@@ -10,11 +10,13 @@ in an `<iframe>`; `src/host.ts` describes the messages between them.
 It needs the Excalidraw fork, [StructuralPython/excalidraw](https://github.com/StructuralPython/excalidraw)
 (branch `ym/drafting`), checked out beside it as `../excalidraw-ym`. The fork adds
 one prop, `snapPointer`, so the host can move the pointer to a snap point, and
-writes each element's id into exported SVG.
+writes each element's id into exported SVG. It also lets ymdraw supply the dash
+patterns for its AEC linetypes and the values of the three stroke width buttons
+(lineweight presets). Rebuild the fork's packages after changing it.
 
 ```sh
 git clone -b ym/drafting https://github.com/StructuralPython/excalidraw.git excalidraw-ym
-(cd excalidraw-ym && pnpm install)
+(cd excalidraw-ym && pnpm install && pnpm build:packages)   # builds the type declarations ymdraw checks against
 git clone https://github.com/StructuralPython/ymdraw.git
 cd ymdraw && pnpm install && pnpm dev
 ```
