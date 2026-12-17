@@ -46,9 +46,20 @@ export function linearDirection(a: Point, b: Point, c: Point): Point {
   return Math.abs(b.x - a.x) >= Math.abs(b.y - a.y) ? { x: 1, y: 0 } : { x: 0, y: 1 };
 }
 
-export function dimensionGeometry(a: Point, b: Point, c: Point, mode: DimensionMode): DimensionGeometry | null {
+/** The unit direction a dimension measures along (null when its points coincide, for aligned). */
+export function dimensionDirection(a: Point, b: Point, mode: DimensionMode, axis?: "x" | "y", c?: Point): Point | null {
+  if (mode === "linear") return axis ? (axis === "x" ? { x: 1, y: 0 } : { x: 0, y: 1 }) : linearDirection(a, b, c ?? a);
+  const d = sub(b, a);
+  const len = Math.hypot(d.x, d.y);
+  return len < 1e-6 ? null : { x: d.x / len, y: d.y / len };
+}
+
+/** 'axis' fixes a linear dimension's direction (otherwise the placing point chooses it). */
+export function dimensionGeometry(a: Point, b: Point, c: Point, mode: DimensionMode, axis?: "x" | "y"): DimensionGeometry | null {
   let u: Point;
-  if (mode === "aligned") {
+  if (mode === "linear" && axis) {
+    u = axis === "x" ? { x: 1, y: 0 } : { x: 0, y: 1 };
+  } else if (mode === "aligned") {
     const d = sub(b, a);
     const len = Math.hypot(d.x, d.y);
     if (len < 1e-6) return null;

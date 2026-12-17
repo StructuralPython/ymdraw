@@ -8,6 +8,7 @@ import type { Point, Snap, SnapKind } from "./snap";
 import { useStore, type Store } from "./store";
 
 export type View = { scrollX: number; scrollY: number; zoom: number };
+export type NodeMark = { point: Point; joint: boolean };
 export type DimensionDraft = { stage: 0 | 1 | 2; a?: Snap; b?: Snap; cursor?: Point; linear: boolean } | null;
 
 const LABEL: Record<SnapKind, string> = { end: "Endpoint", mid: "Midpoint", cen: "Centre", quad: "Quadrant", int: "Intersection", per: "Perpendicular", nea: "Nearest" };
@@ -31,8 +32,8 @@ function Marker({ kind, x, y }: { kind: SnapKind; x: number; y: number }) {
   );
 }
 
-export function Overlay({ view, snap, draft, scale }: { view: Store<View>; snap: Store<Snap | null>; draft: Store<DimensionDraft>; scale: DrawingScale }) {
-  const v = useStore(view), s = useStore(snap), d = useStore(draft);
+export function Overlay({ view, snap, draft, nodes, scale }: { view: Store<View>; snap: Store<Snap | null>; draft: Store<DimensionDraft>; nodes: Store<NodeMark[]>; scale: DrawingScale }) {
+  const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes);
   const sx = (p: Point) => (p.x + v.scrollX) * v.zoom, sy = (p: Point) => (p.y + v.scrollY) * v.zoom;
   let preview = null;
   if (d?.stage === 1 && d.a && d.cursor) {
@@ -55,6 +56,9 @@ export function Overlay({ view, snap, draft, scale }: { view: Store<View>; snap:
   }
   return (
     <svg className="ymd-overlay" aria-hidden="true">
+      {ns.map((n, i) => (
+        <circle key={i} className={n.joint ? "ymd-node joint" : "ymd-node"} cx={sx(n.point)} cy={sy(n.point)} r={n.joint ? 4.5 : 2.5} />
+      ))}
       {preview}
       {s && <Marker kind={s.kind} x={sx(s.point)} y={sy(s.point)} />}
     </svg>

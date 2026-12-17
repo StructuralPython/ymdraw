@@ -35,11 +35,28 @@ export interface SnapElement {
   customData?: Record<string, any>;
 }
 
+/** Which segment of an element: a line's points `seg` and `seg + 1`, or a box's or diamond's edge `seg`. */
+export type SegRef = { el: string; seg: number };
+
+/**
+ * Where a point is, by what it is on: saved with a dimension, so it follows
+ * the element when it moves or changes. A "free" point stays where it is.
+ */
+export type Anchor =
+  | { kind: "free"; point: Point }
+  | { kind: "vertex"; el: string; index: number } // a line's point
+  | { kind: "corner"; el: string; index: number } // a box's or diamond's corner
+  | { kind: "mid"; el: string; seg: number }
+  | { kind: "cen"; el: string }
+  | { kind: "quad"; el: string; index: number }
+  | { kind: "on"; el: string; seg: number; t: number } // along a segment, 0 to 1
+  | { kind: "int"; a: SegRef; b: SegRef }; // where two segments' lines cross
+
 export interface Snap {
   point: Point;
   kind: SnapKind;
-  /** The vertex snapped to, for a dimension that follows it. */
-  ref?: { elementId: string; index: number };
+  /** What the point is on, so a dimension can follow it. */
+  anchor?: Anchor;
 }
 
 export interface SnapQuery {
@@ -53,7 +70,7 @@ export interface SnapQuery {
   from?: Point | null;
 }
 
-type Segment = [Point, Point, { elementId: string; i: number; j: number } | null];
+type Segment = [Point, Point, SegRef];
 
 const rotate = (p: Point, c: Point, a: number): Point => {
   if (!a) return p;
@@ -62,6 +79,7 @@ const rotate = (p: Point, c: Point, a: number): Point => {
 };
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const lerp = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 
 /** The scene coordinates of a line's or arrow's points, rotated as drawn. */
 export function linePoints(el: SnapElement): Point[] {
@@ -72,55 +90,107 @@ export function linePoints(el: SnapElement): Point[] {
   return pts.map((p) => rotate(p, c, el.angle));
 }
 
-const LINEAR = new Set(["line", "arrow"]);
+export const LINEAR = new Set(["line", "arrow"]);
 const BOXES = new Set(["rectangle", "image", "frame", "embeddable", "iframe"]);
 
-/** Ymdraw's own annotations (dimensions) aren't snapped to. */
-const isAnnotation = (el: SnapElement) => Boolean(el.customData?.ymdraw);
+/** Ymdraw's own annotations (dimensions) aren't snapped to, and aren't nodes. */
+export const isAnnotation = (el: SnapElement) => Boolean(el.customData?.ymdraw);
 
-/** An element's snap points and segments, without the points that are moving. */
-function featuresOf(el: SnapElement, skip: readonly number[] | null) {
-  const pts: { point: Point; kind: SnapKind; ref?: Snap["ref"] }[] = [];
-  const segs: Segment[] = [];
+/**
+ * An element's drawn geometry: its vertices (a line's points, a box's or
+ * diamond's corners), its segments, and for boxes, diamonds and ellipses the
+ * centre (and an ellipse's quadrants). Snaps, anchors and nodes all read it.
+ */
+export function geometryOf(el: SnapElement): { kind: "line" | "polygon" | "ellipse" | "other"; vertices: Point[]; segs: [Point, Point][]; cen?: Point; quads?: Point[] } {
   if (LINEAR.has(el.type)) {
-    const p = linePoints(el);
-    const moving = new Set(skip ?? []);
-    p.forEach((q, i) => {
-      if (!moving.has(i)) pts.push({ point: q, kind: "end", ref: { elementId: el.id, index: i } });
-    });
-    for (let i = 0; i + 1 < p.length; i++) {
-      if (moving.has(i) || moving.has(i + 1)) continue;
-      segs.push([p[i], p[i + 1], { elementId: el.id, i, j: i + 1 }]);
-      pts.push({ point: mid(p[i], p[i + 1]), kind: "mid" });
-    }
-    return { pts, segs };
+    const v = linePoints(el);
+    const segs: [Point, Point][] = [];
+    for (let i = 0; i + 1 < v.length; i++) segs.push([v[i], v[i + 1]]);
+    return { kind: "line", vertices: v, segs };
   }
   const c = { x: el.x + el.width / 2, y: el.y + el.height / 2 };
   const at = (x: number, y: number) => rotate({ x, y }, c, el.angle);
   const { x, y, width: w, height: h } = el;
-  if (BOXES.has(el.type)) {
-    const corners = [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)];
-    corners.forEach((q) => pts.push({ point: q, kind: "end" }));
-    corners.forEach((q, i) => {
-      const r = corners[(i + 1) % 4];
-      segs.push([q, r, null]);
-      pts.push({ point: mid(q, r), kind: "mid" });
-    });
-    pts.push({ point: c, kind: "cen" });
-  } else if (el.type === "diamond") {
-    const v = [at(x + w / 2, y), at(x + w, y + h / 2), at(x + w / 2, y + h), at(x, y + h / 2)];
-    v.forEach((q) => pts.push({ point: q, kind: "end" }));
-    v.forEach((q, i) => {
-      const r = v[(i + 1) % 4];
-      segs.push([q, r, null]);
-      pts.push({ point: mid(q, r), kind: "mid" });
-    });
-    pts.push({ point: c, kind: "cen" });
-  } else if (el.type === "ellipse") {
-    pts.push({ point: c, kind: "cen" });
-    [at(x + w / 2, y), at(x + w, y + h / 2), at(x + w / 2, y + h), at(x, y + h / 2)].forEach((q) => pts.push({ point: q, kind: "quad" }));
+  if (BOXES.has(el.type) || el.type === "diamond") {
+    const v = BOXES.has(el.type)
+      ? [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)]
+      : [at(x + w / 2, y), at(x + w, y + h / 2), at(x + w / 2, y + h), at(x, y + h / 2)];
+    return { kind: "polygon", vertices: v, segs: v.map((q, i) => [q, v[(i + 1) % 4]] as [Point, Point]), cen: c };
   }
+  if (el.type === "ellipse") {
+    return { kind: "ellipse", vertices: [], segs: [], cen: c, quads: [at(x + w / 2, y), at(x + w, y + h / 2), at(x + w / 2, y + h), at(x, y + h / 2)] };
+  }
+  return { kind: "other", vertices: [], segs: [] };
+}
+
+/** An element's snap points and segments, without the points that are moving. */
+function featuresOf(el: SnapElement, skip: readonly number[] | null) {
+  const pts: { point: Point; kind: SnapKind; anchor: Anchor }[] = [];
+  const segs: Segment[] = [];
+  const g = geometryOf(el);
+  const moving = new Set(g.kind === "line" ? skip ?? [] : []);
+  g.vertices.forEach((q, i) => {
+    if (!moving.has(i)) pts.push({ point: q, kind: "end", anchor: g.kind === "line" ? { kind: "vertex", el: el.id, index: i } : { kind: "corner", el: el.id, index: i } });
+  });
+  g.segs.forEach(([a, b], i) => {
+    const j = g.kind === "line" ? i + 1 : (i + 1) % g.vertices.length;
+    if (moving.has(i) || moving.has(j)) return;
+    segs.push([a, b, { el: el.id, seg: i }]);
+    pts.push({ point: mid(a, b), kind: "mid", anchor: { kind: "mid", el: el.id, seg: i } });
+  });
+  if (g.cen) pts.push({ point: g.cen, kind: "cen", anchor: { kind: "cen", el: el.id } });
+  g.quads?.forEach((q, i) => pts.push({ point: q, kind: "quad", anchor: { kind: "quad", el: el.id, index: i } }));
   return { pts, segs };
+}
+
+/** Where the lines through two segments cross (not only within them), or null when parallel. */
+export function lineIntersection(a: Point, b: Point, c: Point, d: Point): Point | null {
+  const r = { x: b.x - a.x, y: b.y - a.y }, s = { x: d.x - c.x, y: d.y - c.y };
+  const den = r.x * s.y - r.y * s.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((c.x - a.x) * s.y - (c.y - a.y) * s.x) / den;
+  return { x: a.x + t * r.x, y: a.y + t * r.y };
+}
+
+/** Where an anchor is now, given the elements by id; null when its element is gone or has changed shape. */
+export function resolveAnchor(anchor: Anchor, byId: (id: string) => SnapElement | undefined): Point | null {
+  if (anchor.kind === "free") return anchor.point;
+  const segOf = (r: SegRef): [Point, Point] | null => {
+    const el = byId(r.el);
+    if (!el || el.isDeleted) return null;
+    return geometryOf(el).segs[r.seg] ?? null;
+  };
+  if (anchor.kind === "int") {
+    const s = segOf(anchor.a), t = segOf(anchor.b);
+    return s && t ? lineIntersection(s[0], s[1], t[0], t[1]) : null;
+  }
+  const el = byId(anchor.el);
+  if (!el || el.isDeleted) return null;
+  const g = geometryOf(el);
+  switch (anchor.kind) {
+    case "vertex":
+    case "corner":
+      return g.vertices[anchor.index] ?? null;
+    case "mid": {
+      const s = g.segs[anchor.seg];
+      return s ? mid(s[0], s[1]) : null;
+    }
+    case "cen":
+      return g.cen ?? null;
+    case "quad":
+      return g.quads?.[anchor.index] ?? null;
+    case "on": {
+      const s = g.segs[anchor.seg];
+      return s ? lerp(s[0], s[1], anchor.t) : null;
+    }
+  }
+}
+
+/** The elements an anchor depends on. */
+export function anchorElements(anchor: Anchor): string[] {
+  if (anchor.kind === "free") return [];
+  if (anchor.kind === "int") return [anchor.a.el, anchor.b.el];
+  return [anchor.el];
 }
 
 /** Where two segments cross, or null. */
@@ -170,18 +240,23 @@ export function findSnap(p: Point, elements: readonly SnapElement[], q: SnapQuer
   if (q.kinds.has("int")) {
     for (let i = 0; i < segs.length; i++)
       for (let j = i + 1; j < segs.length; j++) {
+        if (segs[i][2].el === segs[j][2].el && Math.abs(segs[i][2].seg - segs[j][2].seg) <= 1) continue; // a line's own corner
         const x = intersect(segs[i][0], segs[i][1], segs[j][0], segs[j][1]);
-        if (x && dist(x, p) <= r) cands.push({ point: x, kind: "int" });
+        if (x && dist(x, p) <= r) cands.push({ point: x, kind: "int", anchor: { kind: "int", a: segs[i][2], b: segs[j][2] } });
       }
   }
   if (q.kinds.has("per") && q.from) {
     for (const s of segs) {
       const foot = closestOnSegment(q.from, s[0], s[1]);
-      if (foot.t > 0 && foot.t < 1 && dist(foot.point, p) <= r && dist(foot.point, q.from) > 1e-6) cands.push({ point: foot.point, kind: "per" });
+      if (foot.t > 0 && foot.t < 1 && dist(foot.point, p) <= r && dist(foot.point, q.from) > 1e-6)
+        cands.push({ point: foot.point, kind: "per", anchor: { kind: "on", ...s[2], t: foot.t } });
     }
   }
   if (q.kinds.has("nea")) {
-    for (const s of segs) cands.push({ point: closestOnSegment(p, s[0], s[1]).point, kind: "nea" });
+    for (const s of segs) {
+      const c = closestOnSegment(p, s[0], s[1]);
+      cands.push({ point: c.point, kind: "nea", anchor: { kind: "on", ...s[2], t: Math.max(0, Math.min(1, c.t)) } });
+    }
   }
   let best: Snap | null = null, bestScore = Infinity;
   for (const c of cands) {

@@ -39,3 +39,5 @@
 .ymd-actions button { height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid #d6d3dc; background: #fff; font: inherit; cursor: pointer; }
 .ymd-actions button.primary { background: #00a862; border-color: #00a862; color: #fff; }
 .ymd-actions button:disabled { opacity: .5; cursor: default; }
+.ymd-node { fill: #fff; stroke: #2f7fd8; stroke-width: 1.5; }
+.ymd-node.joint { fill: #2f7fd8; stroke: #fff; }

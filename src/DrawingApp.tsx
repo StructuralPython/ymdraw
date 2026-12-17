@@ -2,9 +2,11 @@ import { Excalidraw, hashElementsVersion } from "@excalidraw/excalidraw";
 import type { SnapPointerContext } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI, PointerDownState } from "@excalidraw/excalidraw/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { addElements, buildDimension, rebuildDimensions } from "./dimensionElements";
+import { CaptureUpdateAction } from "@excalidraw/excalidraw";
+import { addElements, buildDimension, followDimensions, newDimension } from "./dimensionElements";
+import { chooseAnchors, NodeIndex } from "./nodes";
 import { hosted, onHostMessage, send } from "./host";
-import { Overlay, type DimensionDraft, type View } from "./Overlay";
+import { Overlay, type DimensionDraft, type NodeMark, type View } from "./Overlay";
 import { ratioText, type DrawingScale } from "./scale";
 import { ScaleDialog } from "./ScaleDialog";
 import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind } from "./snap";
@@ -55,14 +57,28 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       view: createStore<View>({ scrollX: 0, scrollY: 0, zoom: 1 }),
       snap: createStore<Snap | null>(null),
       draft: createStore<DimensionDraft>(null),
+      nodes: createStore<NodeMark[]>([]),
     }),
     [],
   );
   const shift = useRef(false);
+  /** Where elements meet: derived from the drawing, kept up to date on every change (never saved). */
+  const nodeIndex = useRef(new NodeIndex());
+  const [showNodes, setShowNodes] = useState(false);
+  const showNodesRef = useRef(false);
+  showNodesRef.current = showNodes;
   /** Excalidraw's tool lock before the dimension tool turned it on. */
   const lockWas = useRef(false);
   const lockBefore = useRef(false);
   const saved = useRef<number | null>(null);
+
+  /** The nodes, for the overlay: joints (two or more elements meet) drawn larger. */
+  const publishNodes = () => {
+    const idx = nodeIndex.current;
+    stores.nodes.set(
+      [...idx.incidence.keys()].map((n) => ({ point: idx.nodes.coord.get(n)!, joint: new Set(idx.incident(n).map((i) => i.el)).size >= 2 })),
+    );
+  };
 
   const elementsNow = () => api.current?.getSceneElements() ?? [];
 
@@ -176,6 +192,14 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         if (!DRAWING_TOOLS.has(t) && t !== DIMENSION) stores.snap.set(null);
       }
       if (t !== DIMENSION) lockWas.current = appState.activeTool.locked;
+      if (api.current) {
+        const all = api.current.getSceneElementsIncludingDeleted();
+        const changed = nodeIndex.current.sync(all as any);
+        // Dimensions follow what they measure; one being dragged waits until it is let go.
+        const holding = appState.cursorButton === "down" ? new Set(Object.keys(appState.selectedElementIds)) : new Set<string>();
+        followDimensions(api.current, live.current.scale, nodeIndex.current, { holding });
+        if (changed.size && showNodesRef.current) publishNodes();
+      }
       const hash = hashElementsVersion(api.current?.getSceneElementsIncludingDeleted() ?? elements);
       if (saved.current === null) saved.current = hash;
       else if (hash !== saved.current) markDirty(true);
@@ -194,11 +218,10 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       if (d.stage === 0) stores.draft.set({ stage: 1, a: hit, cursor: hit.point, linear: shift.current });
       else if (d.stage === 1) stores.draft.set({ ...d, stage: 2, b: hit, cursor: hit.point });
       else if (d.a && d.b) {
-        const els = buildDimension(
-          { kind: "dimension", mode: shift.current ? "linear" : "aligned", a: d.a.point, b: d.b.point, c: { x: o.x, y: o.y }, refs: { a: d.a.ref, b: d.b.ref } },
-          live.current.scale,
-        );
-        addElements(api.current, els);
+        const byId = (id: string) => elementsNow().find((e) => e.id === id) as any;
+        const anchors = chooseAnchors(nodeIndex.current, d.a, d.b, byId);
+        const data = newDimension(shift.current ? "linear" : "aligned", d.a.point, d.b.point, { x: o.x, y: o.y }, anchors);
+        if (data) addElements(api.current, buildDimension(data, live.current.scale));
         stores.draft.set({ stage: 0, linear: false });
       }
     },
@@ -226,7 +249,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     setScaled(true);
     setAskScale(false);
     live.current.scale = s;
-    if (api.current) rebuildDimensions(api.current, s);
+    if (api.current) followDimensions(api.current, s, nodeIndex.current, { force: true, capture: CaptureUpdateAction.IMMEDIATELY });
     markDirty(true);
   };
 
@@ -262,6 +285,19 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         <div className="ymd-menu">
           <label>
             <input type="checkbox" checked={snapOn} onChange={(e) => setSnapOn(e.target.checked)} /> Snap to objects
+          </label>
+          <label title="Where elements meet (joints), found from the drawing">
+            <input
+              type="checkbox"
+              checked={showNodes}
+              onChange={(e) => {
+                setShowNodes(e.target.checked);
+                showNodesRef.current = e.target.checked;
+                if (e.target.checked) publishNodes();
+                else stores.nodes.set([]);
+              }}
+            />{" "}
+            Show nodes
           </label>
           <hr />
           {SNAP_KINDS.map((k) => (
@@ -312,7 +348,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false } }}
         autoFocus
       />
-      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} scale={scale} />
+      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} nodes={stores.nodes} scale={scale} />
       {askScale && <ScaleDialog scale={scale} onSet={setDrawingScale} onCancel={() => setAskScale(false)} />}
     </div>
   );

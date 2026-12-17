@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closestOnSegment, findSnap, intersect, linePoints, SNAP_KINDS, type SnapElement, type SnapKind } from "../src/snap";
+import { closestOnSegment, findSnap, intersect, linePoints, resolveAnchor, SNAP_KINDS, type SnapElement, type SnapKind } from "../src/snap";
 
 const all = new Set<SnapKind>(SNAP_KINDS.map((k) => k.kind));
 const line = (id: string, x: number, y: number, pts: [number, number][], angle = 0): SnapElement => ({ id, type: "line", x, y, width: 0, height: 0, angle, points: pts });
@@ -9,7 +9,7 @@ const q = (extra = {}) => ({ zoom: 1, kinds: all, ...extra });
 describe("snaps", () => {
   it("finds endpoints, midpoints and a rectangle's centre", () => {
     const els = [line("l", 0, 0, [[0, 0], [100, 0]]), rect("r", 200, 0, 100, 50)];
-    expect(findSnap({ x: 3, y: 4 }, els, q())).toMatchObject({ kind: "end", point: { x: 0, y: 0 }, ref: { elementId: "l", index: 0 } });
+    expect(findSnap({ x: 3, y: 4 }, els, q())).toMatchObject({ kind: "end", point: { x: 0, y: 0 }, anchor: { kind: "vertex", el: "l", index: 0 } });
     expect(findSnap({ x: 52, y: 3 }, els, q())).toMatchObject({ kind: "mid", point: { x: 50, y: 0 } });
     expect(findSnap({ x: 251, y: 26 }, els, q())).toMatchObject({ kind: "cen", point: { x: 250, y: 25 } });
     expect(findSnap({ x: 150, y: 150 }, els, q())).toBeNull();
@@ -50,5 +50,46 @@ describe("snaps", () => {
     expect(intersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: -5 }, { x: 5, y: 5 })).toEqual({ x: 5, y: 0 });
     expect(intersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 1 }, { x: 10, y: 1 })).toBeNull();
     expect(closestOnSegment({ x: 20, y: 5 }, { x: 0, y: 0 }, { x: 10, y: 0 }).point).toEqual({ x: 10, y: 0 });
+  });
+});
+
+describe("anchors", () => {
+  const byId = (els: SnapElement[]) => (id: string) => els.find((e) => e.id === id);
+  it("each snap says what it is on, and finds it again after the element moves", () => {
+    const l = line("l", 0, 0, [[0, 0], [100, 0]]);
+    const r = rect("r", 200, 0, 100, 50);
+    const els = [l, r];
+    const picks = [
+      [{ x: 99, y: 1 }, "vertex"],
+      [{ x: 51, y: 2 }, "mid"],
+      [{ x: 301, y: 49 }, "corner"],
+      [{ x: 250, y: 26 }, "cen"],
+    ] as const;
+    const moved = [{ ...l, x: 10, y: 20 }, { ...r, x: 210, y: 20, width: 120 }];
+    for (const [p, kind] of picks) {
+      const s = findSnap(p, els, q())!;
+      expect(s.anchor?.kind).toBe(kind);
+      // Where it is once both elements moved (and the box got wider).
+      const at = resolveAnchor(s.anchor!, byId(moved))!;
+      const again = findSnap({ x: s.point.x + 10 + (kind === "corner" ? 20 : kind === "cen" ? 10 : 0), y: s.point.y + 20 }, moved, q());
+      expect(at.x).toBeCloseTo(again!.point.x);
+      expect(at.y).toBeCloseTo(again!.point.y);
+    }
+  });
+  it("an intersection follows both lines, past their ends; a point along a line keeps its fraction", () => {
+    const a = line("a", 0, 0, [[0, 0], [100, 100]]), b = line("b", 0, 100, [[0, 0], [100, -100]]);
+    const s = findSnap({ x: 52, y: 49 }, [a, b], q())!;
+    expect(s.anchor).toEqual({ kind: "int", a: { el: "a", seg: 0 }, b: { el: "b", seg: 0 } });
+    // b slides right by 60: the lines' crossing moves to (80, 80), now past b's segment? No: still on it.
+    const p = resolveAnchor(s.anchor!, byId([a, { ...b, x: 60 }]))!;
+    expect([p.x, p.y]).toEqual([80, 80]);
+    const on = findSnap({ x: 25, y: 5 }, [line("l", 0, 0, [[0, 0], [100, 0]])], q({ kinds: new Set<SnapKind>(["nea"]) }))!;
+    expect(on.anchor).toMatchObject({ kind: "on", el: "l", seg: 0, t: 0.25 });
+    expect(resolveAnchor(on.anchor!, byId([line("l", 0, 0, [[0, 0], [200, 0]])]))).toEqual({ x: 50, y: 0 });
+  });
+  it("a deleted element, or a line that lost the point, has no anchor point", () => {
+    expect(resolveAnchor({ kind: "vertex", el: "l", index: 2 }, byId([line("l", 0, 0, [[0, 0], [1, 0]])]))).toBeNull();
+    expect(resolveAnchor({ kind: "cen", el: "gone" }, byId([]))).toBeNull();
+    expect(resolveAnchor({ kind: "free", point: { x: 1, y: 2 } }, byId([]))).toEqual({ x: 1, y: 2 });
   });
 });
