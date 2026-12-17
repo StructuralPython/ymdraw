@@ -17,7 +17,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { DIM, dimensionDirection, dimensionGeometry } from "./dimension";
 import { dot, migrate, normal, placing, sub, type DimensionData } from "./dimensionData";
-import type { NodeIndex } from "./nodes";
+import { chooseAnchors, type NodeIndex } from "./nodes";
 import { formatLength, worldMm, type DrawingScale } from "./scale";
 import { anchorElements, resolveAnchor, type Anchor, type Point, type SnapElement } from "./snap";
 
@@ -135,7 +135,12 @@ export function followDimensions(
   api: ExcalidrawImperativeAPI,
   scale: DrawingScale,
   index: NodeIndex | null,
-  { force = false, holding = new Set<string>() as ReadonlySet<string>, capture = CaptureUpdateAction.NEVER as any } = {},
+  {
+    force = false,
+    holding = new Set<string>() as ReadonlySet<string>,
+    capture = CaptureUpdateAction.NEVER as any,
+    seen,
+  }: { force?: boolean; holding?: ReadonlySet<string>; capture?: any; seen?: Set<string> } = {},
 ): number {
   const all = api.getSceneElementsIncludingDeleted();
   const byId = new Map<string, SnapElement>();
@@ -145,7 +150,27 @@ export function followDimensions(
   let count = 0;
   for (const [gid, g] of dimensionGroups(all)) {
     if ([...g.parts.values()].some((el) => holding.has(el.id))) continue;
-    const d = g.data;
+    let d = g.data;
+    // A dimension first seen away from where its data puts it is a copy (Alt-drag, Ctrl D, paste):
+    // its points move with it and attach to what is there now, not to what the original measured.
+    if (seen && !seen.has(gid)) {
+      seen.add(gid);
+      const line = g.complete ? (g.parts.get("line") as any) : null;
+      const c0 = placing(d);
+      const expected = line && c0 && dimensionGeometry(d.a, d.b, c0, d.mode, d.axis)?.line[0];
+      if (expected && Math.hypot(line.x - expected.x, line.y - expected.y) > EPS) {
+        const t = { x: line.x - expected.x, y: line.y - expected.y };
+        const a = { x: d.a.x + t.x, y: d.a.y + t.y }, b = { x: d.b.x + t.x, y: d.b.y + t.y };
+        const found = index ? chooseAnchors(index, { point: a }, { point: b }, (id) => byId.get(id)) : {};
+        d = { ...d, a, b, anchors: { a: found.a ?? { kind: "free", point: a }, b: found.b ?? { kind: "free", point: b } } };
+        const els = buildDimension(d, scale, g.parts);
+        if (els.length) {
+          count++;
+          for (const el of els) replaced.set(el.id, el);
+        }
+        continue;
+      }
+    }
     const at = (anchor: Anchor, was: Point) => {
       const p = resolveAnchor(anchor, (id) => byId.get(id));
       return p ? (index ? index.canonical(p) : p) : was; // its element gone: the point stays put

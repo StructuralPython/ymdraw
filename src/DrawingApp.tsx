@@ -56,6 +56,8 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   const [arrayOf, setArrayOf] = useState<string[] | null>(null);
   /** The trim tool's cutter (an element id), once picked. */
   const cutter = useRef<string | null>(null);
+  /** Dimension groups already seen: one that turns up shifted is a copy, re-anchored where it is. */
+  const seenDimensions = useRef(new Set<string>());
   const [snapOn, setSnapOn] = useState(true);
   const [kinds, setKinds] = useState<Set<SnapKind>>(ALL_KINDS);
   const [tool, setTool] = useState<string>("selection");
@@ -240,7 +242,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         const changed = nodeIndex.current.sync(all as any);
         // Dimensions follow what they measure; one being dragged waits until it is let go.
         const holding = appState.cursorButton === "down" ? new Set(Object.keys(appState.selectedElementIds)) : new Set<string>();
-        followDimensions(api.current, live.current.scale, nodeIndex.current, { holding });
+        followDimensions(api.current, live.current.scale, nodeIndex.current, { holding, seen: seenDimensions.current });
         if (changed.size && showNodesRef.current) publishNodes();
       }
       const hash = hashElementsVersion(api.current?.getSceneElementsIncludingDeleted() ?? elements);
