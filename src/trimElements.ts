@@ -9,6 +9,7 @@ import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { migrate } from "./dimensionData";
 import { LINEAR, resolveAnchor, type Anchor, type Point, type SnapElement } from "./snap";
 import { cumulative, cutsOf, extract, paramAt, planTrim, polyOf, type Poly, type TrimPlan } from "./trim";
+import { ordered } from "./ordered";
 
 export interface TrimTarget {
   el: ExcalidrawElement;
@@ -115,5 +116,5 @@ export function applyTrim(api: ExcalidrawImperativeAPI, t: TrimTarget) {
   const at = elements.findIndex((x) => x.id === el.id);
   const added = replacesItself ? out.slice(1) : out;
   elements.splice(at + 1, 0, ...added);
-  api.updateScene({ elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  api.updateScene({ elements: ordered(elements), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
 }
