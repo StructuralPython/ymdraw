@@ -1,4 +1,4 @@
-import { Excalidraw, hashElementsVersion } from "@excalidraw/excalidraw";
+import { Excalidraw, getCommonBounds, hashElementsVersion } from "@excalidraw/excalidraw";
 import type { SnapPointerContext } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI, PointerDownState } from "@excalidraw/excalidraw/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,6 +16,8 @@ import { buildLeader, followLeaders, leaderGroups } from "./leaderElements";
 import { pickElement, polyOf, wastePoints } from "./trim";
 import { applyTrim, trimAt } from "./trimElements";
 import { hosted, onHostMessage, send } from "./host";
+import { DEFAULT_PAGE, pageFromPoints, pageRects, SHEETS, turned, landscape, pageText, within, type Page, type PageBox } from "./page";
+import { PageHandle, PageLayer } from "./PageLayer";
 import { Overlay, type Box, type DimensionDraft, type LeaderDraft, type NodeMark, type TrimView, type View } from "./Overlay";
 import { ratioText, type DrawingScale } from "./scale";
 import { ScaleDialog } from "./ScaleDialog";
@@ -55,6 +57,8 @@ const ALL_KINDS = new Set<SnapKind>(SNAP_KINDS.map((k) => k.kind));
 
 export function DrawingApp() {
   const [doc, setDoc] = useState<{ name: string; drawing: Drawing; key: number } | null>(null);
+  // The document's page, from YmStudio (it can change while the drawing is open).
+  const [hostPage, setHostPage] = useState<PageBox | null>(null);
   const open = useCallback(async (name: string, svg: string | null) => {
     const drawing = await readDrawing(svg);
     // Excalidraw's three width buttons are the drawing's presets: set before it renders.
@@ -66,18 +70,47 @@ export function DrawingApp() {
       void open("drawing", null);
       return;
     }
-    const stop = onHostMessage((m) => void open(m.name, m.svg));
+    const stop = onHostMessage((m) => {
+      if (m.type === "ymdraw:open") {
+        setHostPage(m.page);
+        void open(m.name, m.svg);
+      } else setHostPage(m.page);
+    });
     send({ type: "ymdraw:ready" });
     return stop;
   }, [open]);
   if (!doc) return <div className="ymd-loading">Opening the drawing…</div>;
-  return <Editor key={doc.key} name={doc.name} drawing={doc.drawing} onOpen={open} />;
+  return <Editor key={doc.key} name={doc.name} drawing={doc.drawing} onOpen={open} hostPage={hostPage} />;
 }
 
 type Exclude = { elementId: string; indices: readonly number[] | null };
 
-function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onOpen: (name: string, svg: string | null) => void }) {
+/** Where a page goes when the drawing has none yet: its content box at the drawing's top-left, or (empty) in view. */
+function firstPageAt(elements: readonly any[] | undefined, page: Page) {
+  const live = (elements ?? []).filter((e) => !e.isDeleted);
+  if (live.length) {
+    const [x, y] = getCommonBounds(live);
+    return { x, y };
+  }
+  // At zoom 1, right of Excalidraw's style panel and below the toolbar.
+  const r = pageRects(page, { x: 0, y: 0 });
+  return { x: 250 - r.page.x, y: 110 - r.page.y };
+}
+
+function Editor({ name, drawing, onOpen, hostPage }: {
+  name: string;
+  drawing: Drawing;
+  onOpen: (name: string, svg: string | null) => void;
+  /** The document's page (in YmStudio): it overrides the one the file was saved for. */
+  hostPage: PageBox | null;
+}) {
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
+  // The page: the document's in YmStudio; on its own, the one the file says, or A4.
+  const [sheet, setSheet] = useState<Page>(drawing.page ?? DEFAULT_PAGE);
+  const page = hostPage ? pageFromPoints(hostPage) : sheet;
+  const [pageAt, setPageAt] = useState(() => drawing.pageAt ?? firstPageAt(drawing.initialData.elements as any, page));
+  const pageRef = useRef({ page, at: pageAt });
+  pageRef.current = { page, at: pageAt };
   const [scale, setScale] = useState<DrawingScale>(drawing.scale);
   const [scaled, setScaled] = useState(drawing.scaled);
   const [askScale, setAskScale] = useState(false);
@@ -108,6 +141,8 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   const stores = useMemo(
     () => ({
       view: createStore<View>({ scrollX: 0, scrollY: 0, zoom: 1 }),
+      /** Part of the drawing is outside the page's content box. */
+      outside: createStore<boolean>(false),
       snap: createStore<Snap | null>(null),
       draft: createStore<DimensionDraft>(null),
       leader: createStore<LeaderDraft>(null),
@@ -242,6 +277,21 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     [snapAt, stores],
   );
 
+  /** Whether any of the drawing is outside the content box (it then won't all print). */
+  const checkOutside = useCallback(
+    (elements: readonly any[]) => {
+      const live = elements.filter((e) => !e.isDeleted);
+      let out = false;
+      if (live.length) {
+        const [x1, y1, x2, y2] = getCommonBounds(live);
+        const { page: p, at } = pageRef.current;
+        out = !within({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 }, pageRects(p, at).content, 0.5);
+      }
+      if (out !== stores.outside.get()) stores.outside.set(out);
+    },
+    [stores],
+  );
+
   const markDirty = useCallback((d: boolean) => {
     setDirty((was) => {
       if (was !== d) send({ type: "ymdraw:dirty", dirty: d });
@@ -251,7 +301,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const save = useCallback(async () => {
     if (!api.current) return;
-    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null, weightsRef.current);
+    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null, weightsRef.current, pageRef.current);
     saved.current = hashElementsVersion(api.current.getSceneElementsIncludingDeleted());
     markDirty(false);
     if (hosted) send({ type: "ymdraw:save", name, svg });
@@ -379,6 +429,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const onChange = useCallback(
     (elements: readonly any[], appState: AppState) => {
+      checkOutside(elements);
       const v = stores.view.get();
       if (v.scrollX !== appState.scrollX || v.scrollY !== appState.scrollY || v.zoom !== appState.zoom.value)
         stores.view.set({ scrollX: appState.scrollX, scrollY: appState.scrollY, zoom: appState.zoom.value });
@@ -695,6 +746,45 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     addElements(api.current, buildLeader(newLeader(n.tip.point, n.elbow, n.frame, anchor), undefined, text.replace(/\s+$/, "")));
   };
 
+  // The page moved or changed: is the drawing still inside?
+  const pageKey = `${JSON.stringify(page)} ${pageAt.x} ${pageAt.y}`;
+  useEffect(() => {
+    if (api.current) checkOutside(api.current.getSceneElements());
+  }, [pageKey, checkOutside]);
+
+  /** The user moved the page, or chose another sheet: saved with the drawing. */
+  const movePage = (at: { x: number; y: number }, done: boolean) => {
+    setPageAt(at);
+    if (done) markDirty(true);
+  };
+  const chooseSheet = (p: Page) => {
+    setSheet(p);
+    markDirty(true);
+  };
+  /** Zoom and scroll to show the whole page (and the drawing, where it's off the page). */
+  const showPage = () => {
+    const a = api.current;
+    if (!a) return;
+    const st = a.getAppState();
+    let b = pageRects(pageRef.current.page, pageRef.current.at).page;
+    const live = a.getSceneElements();
+    if (live.length) {
+      const [x1, y1, x2, y2] = getCommonBounds(live);
+      const x = Math.min(b.x, x1), y = Math.min(b.y, y1);
+      b = { x, y, w: Math.max(b.x + b.w, x2) - x, h: Math.max(b.y + b.h, y2) - y };
+    }
+    const top = 100, side = 60;
+    const zoom = Math.max(0.1, Math.min(1, (st.width - 2 * side) / b.w, (st.height - top - side) / b.h));
+    a.updateScene({
+      appState: {
+        zoom: { value: zoom },
+        scrollX: st.width / 2 / zoom - (b.x + b.w / 2),
+        scrollY: (top + (st.height - top - side) / 2) / zoom - (b.y + b.h / 2),
+      } as any,
+    });
+  };
+  const pageMenu = useRef<HTMLDetailsElement>(null);
+
   /** A shape of the size typed, in the current style; selected, and the tool stays on if it was locked. */
   const commitSize = (shape: Shape) => {
     setSizeBox(null);
@@ -795,7 +885,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   commands.current = {
     busy: () => !!(sizeBox || note || transformOf || arrayOf || askScale),
     run: (c) => {
-      for (const m of [annotateMenu, modifyMenu]) m.current?.removeAttribute("open");
+      for (const m of [annotateMenu, modifyMenu, pageMenu]) m.current?.removeAttribute("open");
       if (c === "circle") {
         lastRound = "circle";
         chooseTool("ellipse");
@@ -973,6 +1063,54 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
           ))}
         </div>
       </details>
+      <details className="ymd-dropdown ymd-page-menu" ref={pageMenu}>
+        <summary title={`The page: ${pageText(page)}`}>Page</summary>
+        <div className="ymd-menu">
+          <p className="ymd-menu-note">
+            <b>{pageText(page)}</b>
+            <br />
+            {hostPage
+              ? "The document's page (its _doc setup). The drawing prints no bigger than the content box."
+              : "The drawing prints no bigger than the content box."}
+          </p>
+          {!hostPage && (
+            <>
+              {SHEETS.map((p) => (
+                <button
+                  key={p.label}
+                  className={p.label === page.label ? "active" : ""}
+                  onClick={() => chooseSheet(landscape(page) ? turned(p) : p)}
+                >
+                  {p.label} <small>· {Math.round(p.width)} × {Math.round(p.height)} mm</small>
+                </button>
+              ))}
+              <label>
+                <input type="checkbox" checked={landscape(page)} onChange={() => chooseSheet(turned(page))} /> Landscape
+              </label>
+            </>
+          )}
+          <button
+            onClick={() => {
+              pageMenu.current?.removeAttribute("open");
+              showPage();
+            }}
+          >
+            Show the whole page
+          </button>
+          <button
+            onClick={() => {
+              pageMenu.current?.removeAttribute("open");
+              const live = api.current?.getSceneElements() ?? [];
+              if (!live.length) return;
+              const [x, y] = getCommonBounds(live);
+              movePage({ x, y }, true);
+            }}
+          >
+            Move the page to the drawing
+          </button>
+          <p className="ymd-menu-note">Drag the page's label to move it.</p>
+        </div>
+      </details>
       <button onClick={() => setAskScale(true)} title="The drawing's scale">
         {scaled ? `Scale ${ratioText(scale)} · ${scale.unit}` : "Set scale…"}
       </button>
@@ -985,6 +1123,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   return (
     <div className="ymd-editor">
+      <PageLayer view={stores.view} page={page} at={pageAt} />
       <Excalidraw
         onExcalidrawAPI={(a) => {
           api.current = a;
@@ -1029,6 +1168,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
           }}
         />
       )}
+      <PageHandle view={stores.view} page={page} at={pageAt} onMove={movePage} outside={stores.outside} />
       <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} scale={scale} />
       {transformOf && (() => {
         const els = transformElementsNow();
