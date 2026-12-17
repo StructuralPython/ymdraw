@@ -1,10 +1,11 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { thirdPartyNotices } from "./scripts/notices.ts";
 
 // Excalidraw (the ymdraw fork, linked from ../excalidraw-ym) is compiled from its
 // sources, as its own app does: the "excalidraw-source" condition in its exports.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), thirdPartyNotices(new URL("../excalidraw-ym", import.meta.url).pathname)],
   // Loaded from a file in YmStudio's <iframe>, so every URL is relative.
   base: "./",
   resolve: {

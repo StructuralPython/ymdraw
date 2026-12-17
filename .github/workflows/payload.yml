@@ -1,0 +1,72 @@
+# Tests ymdraw, builds it against the Excalidraw fork commit in fork.ref, and
+# packs it as a YmStudio app payload. On a v* tag the payload (and its .sha256)
+# is attached to the GitHub release; YmStudio's bundled-apps.json names it.
+name: payload
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  payload:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to attach the payload to the release on a tag
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: ymdraw
+      - name: Which fork commit
+        id: fork
+        run: echo "ref=$(tr -d '[:space:]' < ymdraw/fork.ref)" >> "$GITHUB_OUTPUT"
+      # ymdraw links the fork's packages from ../excalidraw-ym.
+      - uses: actions/checkout@v5
+        with:
+          repository: StructuralPython/excalidraw
+          ref: ${{ steps.fork.outputs.ref }}
+          path: excalidraw-ym
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Install the fork's dependencies
+        working-directory: excalidraw-ym
+        run: pnpm install --frozen-lockfile
+      - name: Build the fork's packages (the type declarations ymdraw checks against)
+        working-directory: excalidraw-ym
+        run: pnpm build:packages
+      - name: Install ymdraw's dependencies
+        working-directory: ymdraw
+        run: pnpm install --frozen-lockfile
+      - working-directory: ymdraw
+        run: pnpm typecheck
+      - working-directory: ymdraw
+        run: pnpm test
+      - name: Check the version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: ymdraw
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - name: Build and pack
+        working-directory: ymdraw
+        run: pnpm payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ymdraw-payload
+          path: ymdraw/payload/*
+          if-no-files-found: error
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: ymdraw
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "ymdraw $GITHUB_REF_NAME, as a YmStudio app payload."
+          gh release upload "$GITHUB_REF_NAME" payload/*.tar.gz payload/*.sha256 --clobber
