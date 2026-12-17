@@ -4,6 +4,7 @@
  */
 import { dimensionGeometry } from "./dimension";
 import { formatLength, worldMm, type DrawingScale } from "./scale";
+import { leaderGeometry, type Frame } from "./leader";
 import type { Point, Snap, SnapKind } from "./snap";
 import { useStore, type Store } from "./store";
 
@@ -12,6 +13,9 @@ export type NodeMark = { point: Point; joint: boolean };
 export type Box = { x: number; y: number; w: number; h: number };
 /** The trim tool: the cutter's outline (or the ellipse), and the piece under the pointer that would go. */
 export type TrimView = { cutter: Point[] | null; waste: Point[] | null; ellipse?: { x: number; y: number; width: number; height: number; angle: number } };
+/** A leader being placed: its tip, and the pointer (where the elbow would go). */
+export type LeaderDraft = { tip: Snap; cursor: Point; frame: Frame } | null;
+
 export type DimensionDraft = { stage: 0 | 1 | 2; a?: Snap; b?: Snap; cursor?: Point; linear: boolean } | null;
 
 const LABEL: Record<SnapKind, string> = { end: "Endpoint", mid: "Midpoint", cen: "Centre", quad: "Quadrant", int: "Intersection", per: "Perpendicular", nea: "Nearest" };
@@ -35,10 +39,11 @@ function Marker({ kind, x, y }: { kind: SnapKind; x: number; y: number }) {
   );
 }
 
-export function Overlay({ view, snap, draft, nodes, trim, array, ghost, scale }: {
+export function Overlay({ view, snap, draft, leader, nodes, trim, array, ghost, scale }: {
   view: Store<View>;
   snap: Store<Snap | null>;
   draft: Store<DimensionDraft>;
+  leader: Store<LeaderDraft>;
   nodes: Store<NodeMark[]>;
   trim: Store<TrimView>;
   array: Store<Box[]>;
@@ -47,8 +52,20 @@ export function Overlay({ view, snap, draft, nodes, trim, array, ghost, scale }:
 }) {
   const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes), tr = useStore(trim), boxes = useStore(array), ghosts = useStore(ghost);
   const sx = (p: Point) => (p.x + v.scrollX) * v.zoom, sy = (p: Point) => (p.y + v.scrollY) * v.zoom;
+  const l = useStore(leader);
   let preview = null;
-  if (d?.stage === 1 && d.a && d.cursor) {
+  if (l) {
+    // A stand-in note, so the shoulder and frame show which side the note goes.
+    const g = leaderGeometry(l.tip.point, l.cursor, 46, 16, l.frame);
+    preview = (
+      <g>
+        <polyline className="ymd-preview" points={[l.tip.point, ...g.line.slice(1)].map((p) => `${sx(p)},${sy(p)}`).join(" ")} />
+        {g.arrow && <polygon className="ymd-preview-head" points={g.arrow.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />}
+        {g.frame && l.frame === "box" && <rect className="ymd-preview" x={sx(g.frame)} y={sy(g.frame)} width={g.frame.w * v.zoom} height={g.frame.h * v.zoom} fill="none" />}
+        {g.frame && l.frame === "circle" && <circle className="ymd-preview" cx={sx(g.frame) + (g.frame.w * v.zoom) / 2} cy={sy(g.frame) + (g.frame.h * v.zoom) / 2} r={(g.frame.w * v.zoom) / 2} fill="none" />}
+      </g>
+    );
+  } else if (d?.stage === 1 && d.a && d.cursor) {
     preview = <line className="ymd-preview" x1={sx(d.a.point)} y1={sy(d.a.point)} x2={sx(d.cursor)} y2={sy(d.cursor)} />;
   } else if (d?.stage === 2 && d.a && d.b && d.cursor) {
     const g = dimensionGeometry(d.a.point, d.b.point, d.cursor, d.linear ? "linear" : "aligned");
