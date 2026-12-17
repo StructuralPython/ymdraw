@@ -20,6 +20,8 @@ import { dot, migrate, normal, placing, sub, type DimensionData } from "./dimens
 import { chooseAnchors, type NodeIndex } from "./nodes";
 import { formatLength, worldMm, type DrawingScale } from "./scale";
 import { anchorElements, resolveAnchor, type Anchor, type Point, type SnapElement } from "./snap";
+import { ordered } from "./ordered";
+import { sized } from "./sized";
 
 export { migrate, newDimension, placing, type DimensionData } from "./dimensionData";
 
@@ -74,7 +76,7 @@ export function buildDimension(data: DimensionData, scale: DrawingScale, old?: M
       ...common("text"),
     },
   ];
-  const els = convertToExcalidrawElements(skeletons, { regenerateIds: true }) as any[];
+  const els = sized(convertToExcalidrawElements(skeletons, { regenerateIds: true }) as any[]);
   // Centre the text on its point (it was placed by its corner).
   const t = els.find((e) => e.type === "text");
   if (t) Object.assign(t, { x: g.text.at.x - t.width / 2, y: g.text.at.y - t.height / 2 });
@@ -200,11 +202,11 @@ export function followDimensions(
   const elements = all.map((el) => (removed.has(el.id) ? newElementWith(el, { isDeleted: true }) : replaced.get(el.id) ?? el));
   const known = new Set(all.map((el) => el.id));
   for (const el of replaced.values()) if (!known.has(el.id)) elements.push(el);
-  api.updateScene({ elements, captureUpdate: capture });
+  api.updateScene({ elements: ordered(elements), captureUpdate: capture });
   return count;
 }
 
 export function addElements(api: ExcalidrawImperativeAPI, els: ExcalidrawElement[]) {
   if (!els.length) return;
-  api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), ...els], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
+  api.updateScene({ elements: ordered([...api.getSceneElementsIncludingDeleted(), ...els]), captureUpdate: CaptureUpdateAction.IMMEDIATELY });
 }

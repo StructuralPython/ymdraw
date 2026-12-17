@@ -15,9 +15,11 @@ import { CaptureUpdateAction, convertToExcalidrawElements, FONT_FAMILY, newEleme
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { STROKE } from "./dimensionElements";
+import { sized } from "./sized";
 import { changeOf, LEADER, leaderGeometry, leaderOf, type Box, type LeaderData } from "./leader";
 import { anchorsAt, type NodeIndex } from "./nodes";
 import { closestOnSegment, geometryOf, linePoints, resolveAnchor, type Anchor, type Point, type SnapElement } from "./snap";
+import { ordered } from "./ordered";
 
 export type LeaderPart = "line" | "arrow" | "text" | "frame";
 const EPS = 1e-6;
@@ -73,7 +75,7 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
       backgroundColor: "transparent",
       ...common("frame"),
     });
-  const els = convertToExcalidrawElements(skeletons, { regenerateIds: true }) as any[];
+  const els = sized(convertToExcalidrawElements(skeletons, { regenerateIds: true }) as any[]);
   const align = data.frame !== "none" ? "center" : g.side === 1 ? "left" : "right";
   t = { ...t, x: g.text.x, y: g.text.y, textAlign: align, verticalAlign: "middle", angle: 0, groupIds: [groupId], customData: { ymdraw: d, ymdrawPart: "text" }, locked: false };
   els.push(t);
@@ -207,6 +209,6 @@ export function followLeaders(
   const elements = all.map((el) => (removed.has(el.id) ? newElementWith(el, { isDeleted: true }) : replaced.get(el.id) ?? el));
   const known = new Set(all.map((el) => el.id));
   for (const el of replaced.values()) if (!known.has(el.id)) elements.push(el);
-  api.updateScene({ elements, captureUpdate: capture });
+  api.updateScene({ elements: ordered(elements), captureUpdate: capture });
   return replaced.size + removed.size;
 }

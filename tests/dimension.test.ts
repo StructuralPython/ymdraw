@@ -30,3 +30,12 @@ describe("dimension geometry", () => {
     expect(dimensionGeometry({ x: 5, y: 5 }, { x: 5, y: 5 }, { x: 9, y: 9 }, "aligned")).toBeNull();
   });
 });
+
+describe("dimension and leader elements", () => {
+  it("a line's width and height are its points' extent", async () => {
+    const { sized } = await import("../src/sized");
+    const [v, h] = sized([{ type: "line", points: [[0, 0], [0, 80]], width: 100, height: 0 } as any, { type: "line", points: [[0, 0], [-30, 5], [10, -5]], width: 100, height: 0 } as any]);
+    expect([v.width, v.height]).toEqual([0, 80]);
+    expect([h.width, h.height]).toEqual([40, 10]);
+  });
+});

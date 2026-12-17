@@ -16,6 +16,7 @@ import { leaderOf, type LeaderData } from "./leader";
 import { buildLeader, type LeaderPart } from "./leaderElements";
 import { anchorElements, type Anchor, type Point } from "./snap";
 import { apply, outlineOf, transformElement, type Op } from "./transform";
+import { ordered } from "./ordered";
 
 const isDimension = (el: ExcalidrawElement) => (el.customData as any)?.ymdraw?.kind === "dimension";
 const isLeader = (el: ExcalidrawElement) => Boolean(leaderOf(el as any));
@@ -88,7 +89,7 @@ export function applyTransform(api: ExcalidrawImperativeAPI, selection: readonly
   const ids = new Set(all.map((e) => e.id));
   for (const e of changed) if (!copy && !ids.has(e.id)) added.push(e); // a dimension rebuilt from an old one
   api.updateScene({
-    elements: [...all.map((e) => (copy ? e : byId.get(e.id) ?? e)), ...added],
+    elements: ordered([...all.map((e) => (copy ? e : byId.get(e.id) ?? e)), ...added]),
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   });
   return (copy ? added : subjects).map((e) => e.id);
