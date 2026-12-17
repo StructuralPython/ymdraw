@@ -5,8 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 import { addElements, buildDimension, followDimensions, newDimension } from "./dimensionElements";
 import { chooseAnchors, NodeIndex } from "./nodes";
+import { arrayCopies, arraySelection, boundsOf, offsetOf, type ArraySpec } from "./array";
+import { ArrayDialog } from "./ArrayDialog";
+import { dimensionGroups } from "./dimensionElements";
+import { pickElement, polyOf, wastePoints } from "./trim";
+import { applyTrim, trimAt } from "./trimElements";
 import { hosted, onHostMessage, send } from "./host";
-import { Overlay, type DimensionDraft, type NodeMark, type View } from "./Overlay";
+import { Overlay, type Box, type DimensionDraft, type NodeMark, type TrimView, type View } from "./Overlay";
 import { ratioText, type DrawingScale } from "./scale";
 import { ScaleDialog } from "./ScaleDialog";
 import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind } from "./snap";
@@ -15,6 +20,9 @@ import { readDrawing, writeDrawing, type Drawing } from "./svgFile";
 import "./ymdraw.css";
 
 const DIMENSION = "dimension";
+const TRIM = "trim";
+/** ymdraw's own tools (Excalidraw custom tools, kept on until another is chosen). */
+const CUSTOM = new Set([DIMENSION, TRIM]);
 /** Excalidraw's tools that draw points ymdraw snaps. */
 const DRAWING_TOOLS = new Set(["line", "arrow", "rectangle", "diamond", "ellipse"]);
 const ALL_KINDS = new Set<SnapKind>(SNAP_KINDS.map((k) => k.kind));
@@ -45,6 +53,9 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
   const [scale, setScale] = useState<DrawingScale>(drawing.scale);
   const [scaled, setScaled] = useState(drawing.scaled);
   const [askScale, setAskScale] = useState(false);
+  const [arrayOf, setArrayOf] = useState<string[] | null>(null);
+  /** The trim tool's cutter (an element id), once picked. */
+  const cutter = useRef<string | null>(null);
   const [snapOn, setSnapOn] = useState(true);
   const [kinds, setKinds] = useState<Set<SnapKind>>(ALL_KINDS);
   const [tool, setTool] = useState<string>("selection");
@@ -57,6 +68,8 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       view: createStore<View>({ scrollX: 0, scrollY: 0, zoom: 1 }),
       snap: createStore<Snap | null>(null),
       draft: createStore<DimensionDraft>(null),
+      trim: createStore<TrimView>({ cutter: null, waste: null }),
+      arrayPreview: createStore<Box[]>([]),
       nodes: createStore<NodeMark[]>([]),
     }),
     [],
@@ -144,7 +157,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const chooseTool = useCallback((t: string) => {
     if (!api.current) return;
-    if (t === DIMENSION) api.current.setActiveTool({ type: "custom", customType: DIMENSION, locked: true });
+    if (CUSTOM.has(t)) api.current.setActiveTool({ type: "custom", customType: t, locked: true });
     else api.current.setActiveTool({ type: t as any });
   }, []);
 
@@ -161,6 +174,23 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         e.preventDefault();
         e.stopPropagation();
         stores.draft.set({ stage: 0, linear: false });
+      }
+      if (e.key === "Escape" && live.current.tool === TRIM && cutter.current) {
+        // Esc: pick another cutter (a second Esc leaves the tool, as Excalidraw does).
+        e.preventDefault();
+        e.stopPropagation();
+        cutter.current = null;
+        stores.trim.set({ cutter: null, waste: null });
+      }
+      // Ctrl Shift G would take a dimension's own group apart: its parts stay together.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "g" && api.current) {
+        const sel = api.current.getAppState().selectedGroupIds ?? {};
+        const dims = dimensionGroups(api.current.getSceneElements());
+        if (Object.keys(sel).some((g) => sel[g] && dims.has(g))) {
+          e.preventDefault();
+          e.stopPropagation();
+          api.current.setToast({ message: "A dimension stays in one piece: ungroup what it's grouped with instead.", duration: 3000 });
+        }
       }
     };
     const up = (e: KeyboardEvent) => {
@@ -181,17 +211,30 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         stores.view.set({ scrollX: appState.scrollX, scrollY: appState.scrollY, zoom: appState.zoom.value });
       const t = appState.activeTool.type === "custom" ? appState.activeTool.customType ?? "custom" : appState.activeTool.type;
       if (t !== live.current.tool) {
-        // The dimension tool locks Excalidraw's tool (so it stays on); leaving it, put the lock back as it was.
-        if (live.current.tool === DIMENSION && appState.activeTool.locked && !lockBefore.current && t !== DIMENSION)
+        // ymdraw's tools lock Excalidraw's tool (so they stay on); leaving one, put the lock back as it was.
+        if (CUSTOM.has(live.current.tool) && appState.activeTool.locked && !lockBefore.current && !CUSTOM.has(t))
           queueMicrotask(() => api.current?.setActiveTool({ type: appState.activeTool.type as any, locked: false } as any));
-        if (t === DIMENSION) lockBefore.current = lockWas.current;
+        if (CUSTOM.has(t) && !CUSTOM.has(live.current.tool)) lockBefore.current = lockWas.current;
+        if (live.current.tool === TRIM) {
+          cutter.current = null;
+          stores.trim.set({ cutter: null, waste: null });
+        }
         live.current.tool = t;
         setTool(t);
         stores.draft.set(t === DIMENSION ? { stage: 0, linear: false } : null);
-        if (t === DIMENSION) api.current?.setCursor("crosshair");
+        if (CUSTOM.has(t)) api.current?.setCursor("crosshair");
         if (!DRAWING_TOOLS.has(t) && t !== DIMENSION) stores.snap.set(null);
       }
-      if (t !== DIMENSION) lockWas.current = appState.activeTool.locked;
+      if (!CUSTOM.has(t)) lockWas.current = appState.activeTool.locked;
+      // The cutter may have changed (undo, a drag): redraw its highlight.
+      if (cutter.current) {
+        const c = elementsNow().find((e) => e.id === cutter.current);
+        const poly = c && polyOf(c as any);
+        if (!c) {
+          cutter.current = null;
+          stores.trim.set({ cutter: null, waste: null });
+        } else if (poly) stores.trim.set({ ...stores.trim.get(), cutter: poly.closed ? [...poly.pts, poly.pts[0]] : poly.pts });
+      }
       if (api.current) {
         const all = api.current.getSceneElementsIncludingDeleted();
         const changed = nodeIndex.current.sync(all as any);
@@ -207,9 +250,42 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     [markDirty, stores],
   );
 
+  /** Trim: the element under 'p' to cut (not the cutter, not a dimension). */
+  const trimCandidate = (p: Point) => {
+    const c = elementsNow().find((e) => e.id === cutter.current);
+    if (!c) return null;
+    const r = 8 / stores.view.get().zoom;
+    const el = pickElement(p, elementsNow() as any[], r, (e: any) => e.id === c.id || Boolean(e.customData?.ymdraw) || e.locked);
+    return el ? trimAt(el as any, c, p) : null;
+  };
+
   // The dimension tool: point A, point B, then where the dimension line goes.
+  // The trim tool: the cutter, then each piece to remove.
   const onPointerDown = useCallback(
     (activeTool: AppState["activeTool"], state: PointerDownState) => {
+      if (activeTool.type === "custom" && activeTool.customType === TRIM && api.current) {
+        const p = { x: state.origin.x, y: state.origin.y };
+        if (!cutter.current) {
+          const r = 8 / stores.view.get().zoom;
+          const c = pickElement(p, elementsNow() as any[], r, (e: any) => Boolean(e.customData?.ymdraw) || e.type === "text" || e.type === "freedraw");
+          if (!c) {
+            api.current.setToast({ message: "Click a line, box or ellipse to cut with.", duration: 2000 });
+            return;
+          }
+          cutter.current = c.id;
+          const poly = polyOf(c as any);
+          stores.trim.set({ cutter: poly ? (poly.closed ? [...poly.pts, poly.pts[0]] : poly.pts) : null, waste: null, ellipse: c.type === "ellipse" ? (c as any) : undefined });
+          return;
+        }
+        const t = trimCandidate(p);
+        if (!t) {
+          api.current.setToast({ message: "Nothing here crosses the cutter. Esc picks another cutter.", duration: 2000 });
+          return;
+        }
+        applyTrim(api.current, t);
+        stores.trim.set({ ...stores.trim.get(), waste: null });
+        return;
+      }
       if (activeTool.type !== "custom" || activeTool.customType !== DIMENSION || !api.current) return;
       const d = stores.draft.get() ?? { stage: 0 as const, linear: false };
       const s = stores.snap.get();
@@ -230,6 +306,13 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const onPointerUpdate = useCallback(
     (payload: { pointer: { x: number; y: number } }) => {
+      if (live.current.tool === TRIM) {
+        if (!cutter.current) return;
+        const t = trimCandidate({ x: payload.pointer.x, y: payload.pointer.y });
+        const waste = t ? wastePoints(t.poly, t.plan) : null;
+        stores.trim.set({ ...stores.trim.get(), waste });
+        return;
+      }
       const d = stores.draft.get();
       if (live.current.tool !== DIMENSION || !d) return;
       const p = { x: payload.pointer.x, y: payload.pointer.y };
@@ -253,6 +336,45 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     markDirty(true);
   };
 
+  const openArray = () => {
+    if (!api.current) return;
+    const sel = Object.keys(api.current.getAppState().selectedElementIds).filter((id) => api.current!.getAppState().selectedElementIds[id]);
+    const els = arraySelection(api.current.getSceneElements(), new Set(sel));
+    if (!els.length) {
+      api.current.setToast({ message: "Select what to copy first.", duration: 2000 });
+      return;
+    }
+    setArrayOf(els.map((e) => e.id));
+  };
+
+  const arrayElements = () => {
+    const ids = new Set(arrayOf ?? []);
+    return elementsNow().filter((e) => ids.has(e.id));
+  };
+
+  const previewArray = (spec: ArraySpec | null) => {
+    const b = spec && boundsOf(arrayElements() as any[]);
+    if (!spec || !b) return stores.arrayPreview.set([]);
+    const boxes: Box[] = [];
+    for (let k = 1; k <= Math.min(spec.count, 200); k++) {
+      const d = offsetOf(spec, k);
+      boxes.push({ x: b.x + d.x, y: b.y + d.y, w: b.w, h: b.h });
+    }
+    stores.arrayPreview.set(boxes);
+  };
+
+  const applyArray = (spec: ArraySpec) => {
+    if (!api.current) return;
+    const copies = arrayCopies(arrayElements(), spec);
+    addElements(api.current, copies);
+    // The copies are selected, with the original, so the array can be moved as one.
+    const selectedElementIds: Record<string, true> = {};
+    for (const id of [...(arrayOf ?? []), ...copies.map((c) => c.id)]) selectedElementIds[id] = true;
+    api.current.updateScene({ appState: { selectedElementIds } as any });
+    stores.arrayPreview.set([]);
+    setArrayOf(null);
+  };
+
   const openFile = () => {
     const input = document.createElement("input");
     input.type = "file";
@@ -273,6 +395,17 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         onClick={() => chooseTool(tool === DIMENSION ? "selection" : DIMENSION)}
       >
         ↔ Dimension
+      </button>
+      <button
+        className={tool === TRIM ? "active" : ""}
+        aria-pressed={tool === TRIM}
+        title="Trim: click the cutter, then each piece to remove. Esc: another cutter."
+        onClick={() => chooseTool(tool === TRIM ? "selection" : TRIM)}
+      >
+        ✂ Trim
+      </button>
+      <button title="Array: copies of the selection along x or y" onClick={openArray}>
+        ⋯ Array
       </button>
       <details className="ymd-snaps">
         <summary className={snapOn ? "active" : ""} title="Object snaps">
@@ -348,7 +481,19 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
         UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false } }}
         autoFocus
       />
-      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} nodes={stores.nodes} scale={scale} />
+      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} scale={scale} />
+      {arrayOf && (
+        <ArrayDialog
+          scale={scale}
+          count={arrayOf.length}
+          onPreview={previewArray}
+          onApply={applyArray}
+          onCancel={() => {
+            stores.arrayPreview.set([]);
+            setArrayOf(null);
+          }}
+        />
+      )}
       {askScale && <ScaleDialog scale={scale} onSet={setDrawingScale} onCancel={() => setAskScale(false)} />}
     </div>
   );

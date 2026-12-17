@@ -9,6 +9,9 @@ import { useStore, type Store } from "./store";
 
 export type View = { scrollX: number; scrollY: number; zoom: number };
 export type NodeMark = { point: Point; joint: boolean };
+export type Box = { x: number; y: number; w: number; h: number };
+/** The trim tool: the cutter's outline (or the ellipse), and the piece under the pointer that would go. */
+export type TrimView = { cutter: Point[] | null; waste: Point[] | null; ellipse?: { x: number; y: number; width: number; height: number; angle: number } };
 export type DimensionDraft = { stage: 0 | 1 | 2; a?: Snap; b?: Snap; cursor?: Point; linear: boolean } | null;
 
 const LABEL: Record<SnapKind, string> = { end: "Endpoint", mid: "Midpoint", cen: "Centre", quad: "Quadrant", int: "Intersection", per: "Perpendicular", nea: "Nearest" };
@@ -32,8 +35,16 @@ function Marker({ kind, x, y }: { kind: SnapKind; x: number; y: number }) {
   );
 }
 
-export function Overlay({ view, snap, draft, nodes, scale }: { view: Store<View>; snap: Store<Snap | null>; draft: Store<DimensionDraft>; nodes: Store<NodeMark[]>; scale: DrawingScale }) {
-  const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes);
+export function Overlay({ view, snap, draft, nodes, trim, array, scale }: {
+  view: Store<View>;
+  snap: Store<Snap | null>;
+  draft: Store<DimensionDraft>;
+  nodes: Store<NodeMark[]>;
+  trim: Store<TrimView>;
+  array: Store<Box[]>;
+  scale: DrawingScale;
+}) {
+  const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes), tr = useStore(trim), boxes = useStore(array);
   const sx = (p: Point) => (p.x + v.scrollX) * v.zoom, sy = (p: Point) => (p.y + v.scrollY) * v.zoom;
   let preview = null;
   if (d?.stage === 1 && d.a && d.cursor) {
@@ -56,6 +67,21 @@ export function Overlay({ view, snap, draft, nodes, scale }: { view: Store<View>
   }
   return (
     <svg className="ymd-overlay" aria-hidden="true">
+      {tr.cutter && <polyline className="ymd-cutter" points={tr.cutter.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />}
+      {tr.ellipse && (
+        <ellipse
+          className="ymd-cutter"
+          cx={sx({ x: tr.ellipse.x + tr.ellipse.width / 2, y: 0 })}
+          cy={sy({ x: 0, y: tr.ellipse.y + tr.ellipse.height / 2 })}
+          rx={(tr.ellipse.width / 2) * v.zoom}
+          ry={(tr.ellipse.height / 2) * v.zoom}
+          transform={`rotate(${(tr.ellipse.angle * 180) / Math.PI} ${sx({ x: tr.ellipse.x + tr.ellipse.width / 2, y: 0 })} ${sy({ x: 0, y: tr.ellipse.y + tr.ellipse.height / 2 })})`}
+        />
+      )}
+      {tr.waste && <polyline className="ymd-waste" points={tr.waste.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />}
+      {boxes.map((b, i) => (
+        <rect key={`a${i}`} className="ymd-array" x={sx(b)} y={sy(b)} width={b.w * v.zoom} height={b.h * v.zoom} />
+      ))}
       {ns.map((n, i) => (
         <circle key={i} className={n.joint ? "ymd-node joint" : "ymd-node"} cx={sx(n.point)} cy={sy(n.point)} r={n.joint ? 4.5 : 2.5} />
       ))}

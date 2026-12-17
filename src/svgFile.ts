@@ -53,5 +53,47 @@ export async function writeDrawing(api: ExcalidrawImperativeAPI, scale: DrawingS
   svg.setAttribute("height", mm(h));
   if (scale) for (const [k, v] of Object.entries(scaleAttributes(scale))) svg.setAttribute(k, v);
   svg.setAttribute("data-ymdraw", "1");
+  nestGroups(svg, api.getSceneElements());
   return new XMLSerializer().serializeToString(svg);
+}
+
+/**
+ * Excalidraw writes every element at the top of the SVG. SVG's <g> nests to any
+ * depth, so ymdraw wraps elements in one <g data-ymdraw-group="id"> per group,
+ * outermost outside, as the groups nest in the drawing. Other SVG editors then
+ * see the groups; ymdraw itself reads them back from the embedded scene.
+ *
+ * Paint order is kept: elements stay in their order, so a group whose members
+ * aren't next to each other in the stacking order becomes more than one <g>
+ * with the same id. Elements Excalidraw put inside other wrappers (frames,
+ * links) are left where they are.
+ */
+export function nestGroups(svg: Element, elements: readonly { id: string; groupIds: readonly string[] }[]) {
+  const groupsOf = new Map(elements.map((e) => [e.id, [...e.groupIds].reverse()])); // outermost first
+  const ns = "http://www.w3.org/2000/svg";
+  const nodes = [...svg.children].filter((n) => n.getAttribute("data-id") && groupsOf.has(n.getAttribute("data-id")!));
+  if (!nodes.some((n) => groupsOf.get(n.getAttribute("data-id")!)!.length)) return;
+  // Open <g>s, outermost first: [group id, element]
+  let open: [string, Element][] = [];
+  for (const node of nodes) {
+    const chain = groupsOf.get(node.getAttribute("data-id")!)!;
+    if (!chain.length) {
+      open = []; // stays where it is, between the groups
+      continue;
+    }
+    // Only consecutive top-level runs nest: anything else between closes the groups.
+    const prev = node.previousElementSibling;
+    if (open.length && prev !== open[0][1]) open = [];
+    let keep = 0;
+    while (keep < open.length && keep < chain.length && open[keep][0] === chain[keep]) keep++;
+    open = open.slice(0, keep);
+    for (let i = keep; i < chain.length; i++) {
+      const g = svg.ownerDocument.createElementNS(ns, "g");
+      g.setAttribute("data-ymdraw-group", chain[i]);
+      if (i === 0) svg.insertBefore(g, node);
+      else open[i - 1][1].appendChild(g);
+      open.push([chain[i], g]);
+    }
+    open[chain.length - 1][1].appendChild(node);
+  }
 }

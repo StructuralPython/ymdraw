@@ -41,3 +41,11 @@
 .ymd-actions button:disabled { opacity: .5; cursor: default; }
 .ymd-node { fill: #fff; stroke: #2f7fd8; stroke-width: 1.5; }
 .ymd-node.joint { fill: #2f7fd8; stroke: #fff; }
+.ymd-cutter { fill: none; stroke: #2f7fd8; stroke-width: 6; stroke-opacity: .35; stroke-linecap: round; stroke-linejoin: round; }
+.ymd-waste { fill: none; stroke: #d24b4b; stroke-width: 3; stroke-dasharray: 6 4; stroke-linecap: round; }
+.ymd-array { fill: rgba(0, 168, 98, .06); stroke: #00a862; stroke-width: 1.25; stroke-dasharray: 5 4; }
+.ymd-backdrop.light { background: transparent; pointer-events: none; place-items: start end; padding: 64px 16px 0 0; }
+.ymd-backdrop.light > * { pointer-events: auto; }
+.ymd-axis { border: 0; padding: 0; margin: 0; display: flex; gap: 16px; }
+.ymd-axis legend { font-size: 12px; color: #5d6470; margin-bottom: 3px; padding: 0; }
+.ymd-axis label { display: flex; gap: 5px; align-items: center; }

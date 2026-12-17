@@ -105,3 +105,37 @@ export function scaleFromAttributes(get: (name: string) => string | null): Drawi
   const precision = Number(get("data-ymdraw-precision") ?? "0");
   return { ...ratio, unit, precision: Number.isFinite(precision) ? precision : 0 };
 }
+
+/**
+ * A typed length, as world millimetres, or null. A bare number is in the
+ * drawing's units (inches for feet and inches, as in CAD); a unit can be
+ * written: 4200 mm, 420 cm, 4.2 m, 13 in, 13", 12', 12 ft, 12'-6 1/2", 12' 6.5".
+ */
+export function parseLength(text: string, scale: DrawingScale): number | null {
+  const t = text.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!t) return null;
+  const num = String.raw`(\d+(?:\.\d*)?|\.\d+)`;
+  const frac = String.raw`(?:(\d+)\s*/\s*(\d+))`;
+  // Inches part: 6, 6.5, 6 1/2, 1/2
+  const inches = (whole?: string, n?: string, d?: string) => (whole ? parseFloat(whole) : 0) + (n && d && +d ? +n / +d : 0);
+  const ftIn = new RegExp(String.raw`^(-)?${num}\s*(?:'|ft)\s*(?:-?\s*(?:${num})?\s*${frac}?\s*(?:"|in)?)?$`).exec(t);
+  if (ftIn && /'|ft/.test(t)) {
+    const v = parseFloat(ftIn[2]) * 12 + inches(ftIn[3], ftIn[4], ftIn[5]);
+    return (ftIn[1] ? -v : v) * 25.4;
+  }
+  const inOnly = new RegExp(String.raw`^(-)?(?:${num})?\s*${frac}?\s*(?:"|in)$`).exec(t);
+  if (inOnly && (inOnly[2] || inOnly[3])) {
+    const v = inches(inOnly[2], inOnly[3], inOnly[4]);
+    return (inOnly[1] ? -v : v) * 25.4;
+  }
+  const m = new RegExp(String.raw`^(-)?${num}\s*(mm|cm|m)?$`).exec(t);
+  if (m) {
+    const v = parseFloat(m[2]) * (m[1] ? -1 : 1);
+    if (m[3]) return v * { mm: 1, cm: 10, m: 1000 }[m[3] as "mm" | "cm" | "m"];
+    return scale.unit === "ft-in" ? v * 25.4 : v * MM_PER_UNIT[scale.unit];
+  }
+  // A bare fraction of an inch in a feet-and-inches drawing: 6 1/2
+  const bare = new RegExp(String.raw`^(-)?(?:${num}\s+)?${frac}$`).exec(t);
+  if (bare && scale.unit === "ft-in") return (bare[1] ? -1 : 1) * inches(bare[2], bare[3], bare[4]) * 25.4;
+  return null;
+}
