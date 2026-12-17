@@ -1,6 +1,6 @@
 {
   "name": "ymdraw",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Drawings to scale for YmStudio: Excalidraw with object snaps, a drawing scale and dimensions",
   "license": "Apache-2.0",
@@ -9,7 +9,9 @@
     "dev": "vite --port 5180",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "pack": "node scripts/pack.mjs",
+    "payload": "vite build && node scripts/pack.mjs"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "link:../excalidraw-ym/packages/excalidraw",

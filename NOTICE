@@ -1,0 +1,11 @@
+ymdraw
+Copyright 2026 Connor Ferster
+
+ymdraw is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+ymdraw is built on a fork of Excalidraw (https://github.com/StructuralPython/excalidraw,
+branch ym/drafting), Copyright (c) 2020 Excalidraw, under the MIT License.
+
+It also includes third-party open-source software and fonts, each under its own
+license. THIRD_PARTY_NOTICES.txt, written by `pnpm build`, lists every package in
+the bundle with its license text, Excalidraw's own license, and the fonts.
