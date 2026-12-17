@@ -3,10 +3,11 @@
  * scale, with the Excalidraw scene in its <metadata> (to edit it again) and the
  * drawing's scale in data attributes on the root.
  */
-import { exportScene, loadFromBlob } from "@excalidraw/excalidraw";
+import { exportScene, getCommonBounds, loadFromBlob } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { exportGeometry, GEOMETRY_ID } from "./geometryExport";
 import { EXCALIDRAW_WEIGHTS, ISO_WEIGHTS, WEIGHTS_ATTRIBUTE, weightsAttribute, weightsFromAttribute, type Weights } from "./lineweights";
+import { atAttribute, atFromAttribute, clipFor, PAGE_AT_ATTRIBUTE, PAGE_ATTRIBUTE, pageAttribute, pageFromAttribute, pageRects, type Page, type Point } from "./page";
 import { DEFAULT_SCALE, MM_PER_PX, scaleAttributes, scaleFromAttributes, type DrawingScale } from "./scale";
 
 /** A drafting look for new elements: no hand-drawn wobble, sharp corners, thin lines, Liberation Sans. */
@@ -18,7 +19,7 @@ export const DRAFTING_STATE = {
   currentItemArrowType: "sharp",
   objectsSnapModeEnabled: false, // ymdraw snaps instead
   gridModeEnabled: false,
-  viewBackgroundColor: "#ffffff",
+  viewBackgroundColor: "transparent", // the page shows through (PageLayer)
 } as const;
 
 export interface Drawing {
@@ -28,10 +29,13 @@ export interface Drawing {
   scaled: boolean;
   /** The lineweight presets (paper mm): Excalidraw's three stroke width buttons. */
   weights: Weights;
+  /** The page it was last saved for, and where the page sat (null: not yet placed). */
+  page: Page | null;
+  pageAt: Point | null;
 }
 
 export async function readDrawing(svg: string | null): Promise<Drawing> {
-  if (!svg?.trim()) return { initialData: { elements: [], appState: { ...DRAFTING_STATE } as any }, scale: DEFAULT_SCALE, scaled: false, weights: ISO_WEIGHTS };
+  if (!svg?.trim()) return { initialData: { elements: [], appState: { ...DRAFTING_STATE } as any }, scale: DEFAULT_SCALE, scaled: false, weights: ISO_WEIGHTS, page: null, pageAt: null };
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   const found = scaleFromAttributes((n) => root.getAttribute(n));
   const scene = await loadFromBlob(new Blob([svg], { type: "image/svg+xml" }), null, null);
@@ -41,17 +45,31 @@ export async function readDrawing(svg: string | null): Promise<Drawing> {
     scaled: Boolean(found),
     // Saved before lineweights: Excalidraw's own widths, so its buttons still match.
     weights: weightsFromAttribute(root.getAttribute(WEIGHTS_ATTRIBUTE)) ?? EXCALIDRAW_WEIGHTS,
+    page: pageFromAttribute(root.getAttribute(PAGE_ATTRIBUTE)),
+    pageAt: atFromAttribute(root.getAttribute(PAGE_AT_ATTRIBUTE)),
   };
 }
 
 const mm = (px: number) => `${Math.round(px * MM_PER_PX * 1000) / 1000}mm`;
 
-/** The drawing as SVG text: width and height in mm, the scene embedded, the scale as attributes. */
-export async function writeDrawing(api: ExcalidrawImperativeAPI, scale: DrawingScale | null, weights: Weights): Promise<string> {
+const PADDING = 8;
+const CLIP_ID = "ymdraw-content-box";
+
+/**
+ * The drawing as SVG text: width and height in mm, the scene embedded, the scale
+ * as attributes. With a page: never bigger than its content box (see page.ts).
+ */
+export async function writeDrawing(
+  api: ExcalidrawImperativeAPI,
+  scale: DrawingScale | null,
+  weights: Weights,
+  page: { page: Page; at: Point } | null = null,
+): Promise<string> {
+  const elements = api.getSceneElements().filter((e) => !e.isDeleted);
   const svg = await exportScene({
     type: "svg",
     data: { elements: api.getSceneElements(), appState: api.getAppState() as any, files: api.getFiles() },
-    config: { canvasBackgroundColor: false, padding: 8, embedScene: true },
+    config: { canvasBackgroundColor: false, padding: PADDING, embedScene: true },
   });
   const w = parseFloat(svg.getAttribute("width") ?? "0"), h = parseFloat(svg.getAttribute("height") ?? "0");
   if (!svg.getAttribute("viewBox")) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -61,12 +79,49 @@ export async function writeDrawing(api: ExcalidrawImperativeAPI, scale: DrawingS
   svg.setAttribute("data-ymdraw", "1");
   svg.setAttribute(WEIGHTS_ATTRIBUTE, weightsAttribute(weights));
   nestGroups(svg, api.getSceneElements());
+  // Then the clip (round the groups too).
+  if (page) {
+    svg.setAttribute(PAGE_ATTRIBUTE, pageAttribute(page.page));
+    svg.setAttribute(PAGE_AT_ATTRIBUTE, atAttribute(page.at));
+    if (elements.length) {
+      // The picture's origin in the scene: the elements' bounds, less the padding.
+      const [minX, minY] = getCommonBounds(elements as any);
+      const box = pageRects(page.page, page.at).content;
+      const clip = clipFor({ x: 0, y: 0, w, h }, { x: box.x - minX + PADDING, y: box.y - minY + PADDING, w: box.w, h: box.h });
+      if (clip) clipTo(svg, clip);
+    }
+  }
   // The drawn geometry, for ymprint (a namespace gets it as a shapely GeometryCollection).
   const meta = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "metadata");
   meta.setAttribute("id", GEOMETRY_ID);
   meta.textContent = JSON.stringify(exportGeometry(api.getSceneElements() as any, scale ?? DEFAULT_SCALE));
   svg.appendChild(meta);
   return new XMLSerializer().serializeToString(svg);
+}
+
+/**
+ * Shows only 'r' (SVG units): the viewBox and size, for viewers, and a clip-path
+ * round everything painted, for svglib (ymprint), which ignores the viewBox's edge.
+ */
+function clipTo(svg: Element, r: { x: number; y: number; w: number; h: number }) {
+  const ns = "http://www.w3.org/2000/svg";
+  const doc = svg.ownerDocument;
+  svg.setAttribute("viewBox", `${r.x} ${r.y} ${r.w} ${r.h}`);
+  svg.setAttribute("width", mm(r.w));
+  svg.setAttribute("height", mm(r.h));
+  svg.setAttribute("data-ymdraw-clipped", "1");
+  const clipPath = doc.createElementNS(ns, "clipPath");
+  clipPath.setAttribute("id", CLIP_ID);
+  const rect = doc.createElementNS(ns, "rect");
+  for (const [k, v] of Object.entries({ x: r.x, y: r.y, width: r.w, height: r.h })) rect.setAttribute(k, String(v));
+  clipPath.appendChild(rect);
+  const defs = doc.createElementNS(ns, "defs");
+  defs.appendChild(clipPath);
+  const g = doc.createElementNS(ns, "g");
+  g.setAttribute("clip-path", `url(#${CLIP_ID})`);
+  for (const child of [...svg.children]) if (!["metadata", "defs", "style"].includes(child.localName)) g.appendChild(child);
+  svg.insertBefore(defs, svg.firstChild);
+  svg.appendChild(g);
 }
 
 /**
