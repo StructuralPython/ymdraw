@@ -289,11 +289,6 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
       <button className="primary" onClick={() => void save()} title="Ctrl S">
         {hosted ? (dirty ? "Save" : "Saved") : "Download"}
       </button>
-      {hosted && (
-        <button onClick={() => send({ type: "ymdraw:close" })} title="Close the drawing">
-          Close
-        </button>
-      )}
     </div>
   );
 
