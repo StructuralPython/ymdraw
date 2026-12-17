@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 import { addElements, buildDimension, followDimensions, newDimension } from "./dimensionElements";
 import { chooseAnchors, NodeIndex } from "./nodes";
-import { arrayCopies, arraySelection, boundsOf, offsetOf, type ArraySpec } from "./array";
+import { arrayCopies, arraySelection, attachCopies, boundsOf, offsetOf, type ArraySpec } from "./array";
 import { ArrayDialog } from "./ArrayDialog";
 import { dimensionGroups } from "./dimensionElements";
 import { pickElement, polyOf, wastePoints } from "./trim";
@@ -365,7 +365,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
 
   const applyArray = (spec: ArraySpec) => {
     if (!api.current) return;
-    const copies = arrayCopies(arrayElements(), spec);
+    const copies = attachCopies(arrayCopies(arrayElements(), spec), api.current.getSceneElements());
     addElements(api.current, copies);
     // The copies are selected, with the original, so the array can be moved as one.
     const selectedElementIds: Record<string, true> = {};

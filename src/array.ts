@@ -8,6 +8,7 @@ import { duplicateElements } from "@excalidraw/element";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { migrate } from "./dimensionData";
 import { geometryOf, type Anchor, type Point, type SnapElement } from "./snap";
+import { anchorsAt, NodeIndex } from "./nodes";
 
 export interface ArraySpec {
   axis: "x" | "y";
@@ -88,4 +89,27 @@ export function boundsOf(els: readonly SnapElement[]): { x: number; y: number; w
     for (const p of pts) (x0 = Math.min(x0, p.x)), (y0 = Math.min(y0, p.y)), (x1 = Math.max(x1, p.x)), (y1 = Math.max(y1, p.y));
   }
   return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * A copied dimension's free end that lands on a joint (the previous joist, the
+ * next column) is attached there, so a chain of copied dimensions follows the
+ * elements on both sides. 'scene' is the drawing before the copies are added.
+ */
+export function attachCopies(copies: readonly ExcalidrawElement[], scene: readonly ExcalidrawElement[]): ExcalidrawElement[] {
+  const all = [...scene.filter((e) => !e.isDeleted), ...copies];
+  const index = new NodeIndex();
+  index.sync(all as unknown as SnapElement[]);
+  const byId = new Map(all.map((e) => [e.id, e as unknown as SnapElement]));
+  const attach = (a: Anchor): Anchor => {
+    if (a.kind !== "free") return a;
+    const c = anchorsAt(index, a.point, (id) => byId.get(id));
+    return c.find((x) => x.kind !== "on") ?? c[0] ?? a;
+  };
+  return copies.map((el) => {
+    const data = migrate((el.customData as any)?.ymdraw);
+    if (!data) return el;
+    const anchors = { a: attach(data.anchors.a), b: attach(data.anchors.b) };
+    return { ...el, customData: { ...el.customData, ymdraw: { ...data, anchors } } } as ExcalidrawElement;
+  });
 }

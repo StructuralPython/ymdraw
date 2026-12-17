@@ -114,8 +114,9 @@ describe("choosing a dimension's anchors", () => {
     expect(chooseAnchors(idx, a, b, byId)).toEqual({ a: { kind: "vertex", el: "beam", index: 0 }, b: { kind: "vertex", el: "beam", index: 1 } });
     // From the left column's foot to its top: the column.
     expect(chooseAnchors(idx, { point: { x: 0, y: 300 } }, a, byId)).toEqual({ a: { kind: "vertex", el: "colL", index: 0 }, b: { kind: "vertex", el: "colL", index: 1 } });
-    // From the post's foot (a T on the beam) to the beam's right end: the beam, the foot as a point along it.
-    expect(chooseAnchors(idx, { point: { x: 250, y: 0 } }, b, byId)).toEqual({ a: { kind: "on", el: "beam", seg: 0, t: 0.625 }, b: { kind: "vertex", el: "beam", index: 1 } });
+    // From the post's foot (a T on the beam) to the beam's right end: the post's end beats a point along
+    // the beam, so the dimension follows the post (as a joist on a rim); the other end keeps its snap.
+    expect(chooseAnchors(idx, { point: { x: 250, y: 0 } }, b, byId)).toEqual({ a: { kind: "vertex", el: "post", index: 0 }, b: { kind: "vertex", el: "colR", index: 1 } });
     // Nothing in common: each keeps its own.
     const top = { point: { x: 250, y: -120 }, anchor: { kind: "vertex" as const, el: "post", index: 1 } };
     expect(chooseAnchors(idx, top, { point: { x: 400, y: 300 }, anchor: { kind: "vertex" as const, el: "colR", index: 0 } }, byId).a).toEqual(top.anchor);

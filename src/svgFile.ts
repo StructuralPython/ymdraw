@@ -68,6 +68,9 @@ export async function writeDrawing(api: ExcalidrawImperativeAPI, scale: DrawingS
  * with the same id. Elements Excalidraw put inside other wrappers (frames,
  * links) are left where they are.
  */
+/** Siblings that paint nothing where they are. */
+const INERT = new Set(["mask", "defs", "clipPath", "style", "metadata", "title", "desc"]);
+
 export function nestGroups(svg: Element, elements: readonly { id: string; groupIds: readonly string[] }[]) {
   const groupsOf = new Map(elements.map((e) => [e.id, [...e.groupIds].reverse()])); // outermost first
   const ns = "http://www.w3.org/2000/svg";
@@ -82,7 +85,9 @@ export function nestGroups(svg: Element, elements: readonly { id: string; groupI
       continue;
     }
     // Only consecutive top-level runs nest: anything else between closes the groups.
-    const prev = node.previousElementSibling;
+    // Masks and defs between elements (referenced by id, so they can stay put) don't break a group.
+    let prev = node.previousElementSibling;
+    while (prev && INERT.has(prev.localName)) prev = prev.previousElementSibling;
     if (open.length && prev !== open[0][1]) open = [];
     let keep = 0;
     while (keep < open.length && keep < chain.length && open[keep][0] === chain[keep]) keep++;

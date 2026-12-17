@@ -294,8 +294,10 @@ export function anchorsAt(index: NodeIndex, p: Point, byId: (id: string) => Snap
 /**
  * Anchors for a dimension's two points. When both points are on one element
  * (a beam whose ends are also the columns' tops), the dimension measures that
- * element: it follows the beam, not the columns. Ends and corners are
- * preferred to points along a segment. Otherwise each point keeps its snap's.
+ * element: it follows the beam, not the columns. But an end or corner beats a
+ * point along a segment: a joist ending on a rim's edge is measured to the
+ * joist, not to a spot along the rim, so it follows the joist. Failing a shared
+ * element, each point takes its best anchor (the snap's, when as good).
  */
 export function chooseAnchors(
   index: NodeIndex,
@@ -305,6 +307,7 @@ export function chooseAnchors(
 ): { a?: Anchor; b?: Anchor } {
   const candA = anchorsAt(index, a.point, byId), candB = anchorsAt(index, b.point, byId);
   const rank = (x: Anchor) => (x.kind === "on" ? 1 : 0);
+  const bestRank = (c: Anchor[]) => Math.min(Infinity, ...c.map(rank));
   let best: { a: Anchor; b: Anchor; score: number } | null = null;
   for (const x of candA)
     for (const y of candB) {
@@ -312,5 +315,13 @@ export function chooseAnchors(
       const score = rank(x) + rank(y);
       if (!best || score < best.score) best = { a: x, b: y, score };
     }
-  return best ? { a: best.a, b: best.b } : { a: a.anchor, b: b.anchor };
+  if (best && best.score <= bestRank(candA) + bestRank(candB)) return { a: best.a, b: best.b };
+  const pick = (c: Anchor[], snap?: Anchor) => {
+    if (!c.length) return snap;
+    const r = bestRank(c);
+    if (snap && snap.kind !== "free" && snap.kind !== "int" && rank(snap) <= r) return snap;
+    if (snap?.kind === "int") return snap;
+    return c.find((x) => rank(x) === r);
+  };
+  return { a: pick(candA, a.anchor), b: pick(candB, b.anchor) };
 }

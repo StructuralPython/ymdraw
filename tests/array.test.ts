@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrayCopies, arraySelection, offsetOf } from "../src/array";
+import { arrayCopies, arraySelection, attachCopies, offsetOf } from "../src/array";
 
 const base = { angle: 0, strokeColor: "#000", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 1, strokeStyle: "solid", roughness: 0, opacity: 100, roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false, frameId: null, index: null, customData: undefined } as any;
 const el = (id: string, x: number, y: number, extra: any = {}) => ({ ...base, id, type: "rectangle", x, y, width: 10, height: 10, groupIds: [], ...extra });
@@ -35,5 +35,18 @@ describe("array", () => {
     expect(d.anchors.a).toEqual({ kind: "corner", el: box.id, index: 0 });
     expect(d.anchors.b).toEqual({ kind: "free", point: { x: 10, y: -30 } });
     expect(d.a).toEqual({ x: 0, y: -30 });
+  });
+
+  it("a chain of copied dimensions attaches each free end to the joint it lands on", () => {
+    const rim = el("rim", 0, 0, { width: 200, height: 100 });
+    const joist = { ...base, id: "j", type: "line", x: 20, y: 0, width: 0, height: 100, points: [[0, 0], [0, 100]], groupIds: [] };
+    const dim = { ...base, id: "d", type: "line", x: 0, y: 0, width: 0, height: 0, points: [[0, 0], [1, 0]], groupIds: ["dg"],
+      customData: { ymdraw: { kind: "dimension", v: 2, mode: "aligned", a: { x: 0, y: 0 }, b: { x: 20, y: 0 }, offset: -10, anchors: { a: { kind: "corner", el: "rim", index: 0 }, b: { kind: "vertex", el: "j", index: 0 } } }, ymdrawPart: "line" } };
+    const copies = attachCopies(arrayCopies([joist, dim] as any, { axis: "x", spacing: 20, count: 2 }), [rim, joist, dim] as any);
+    const dims = copies.filter((c) => c.customData).map((c) => (c.customData as any).ymdraw.anchors);
+    const joists = copies.filter((c) => !c.customData).map((c) => c.id);
+    expect(dims[0].a).toEqual({ kind: "vertex", el: "j", index: 0 }); // the original joist
+    expect(dims[1].a).toEqual({ kind: "vertex", el: joists[0], index: 0 }); // the first copy
+    expect(dims[1].b).toEqual({ kind: "vertex", el: joists[1], index: 0 });
   });
 });
