@@ -5,6 +5,7 @@
  */
 import { exportScene, loadFromBlob } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
+import { exportGeometry, GEOMETRY_ID } from "./geometryExport";
 import { EXCALIDRAW_WEIGHTS, ISO_WEIGHTS, WEIGHTS_ATTRIBUTE, weightsAttribute, weightsFromAttribute, type Weights } from "./lineweights";
 import { DEFAULT_SCALE, MM_PER_PX, scaleAttributes, scaleFromAttributes, type DrawingScale } from "./scale";
 
@@ -60,6 +61,11 @@ export async function writeDrawing(api: ExcalidrawImperativeAPI, scale: DrawingS
   svg.setAttribute("data-ymdraw", "1");
   svg.setAttribute(WEIGHTS_ATTRIBUTE, weightsAttribute(weights));
   nestGroups(svg, api.getSceneElements());
+  // The drawn geometry, for ymprint (a namespace gets it as a shapely GeometryCollection).
+  const meta = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "metadata");
+  meta.setAttribute("id", GEOMETRY_ID);
+  meta.textContent = JSON.stringify(exportGeometry(api.getSceneElements() as any, scale ?? DEFAULT_SCALE));
+  svg.appendChild(meta);
   return new XMLSerializer().serializeToString(svg);
 }
 

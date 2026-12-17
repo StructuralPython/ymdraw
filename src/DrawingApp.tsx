@@ -458,6 +458,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
     setScale(s);
     setScaled(true);
     setAskScale(false);
+    focusCanvas(); // so the tool keys work straight away
     live.current.scale = s;
     if (api.current) followDimensions(api.current, s, nodeIndex.current, { force: true, capture: CaptureUpdateAction.IMMEDIATELY });
     markDirty(true);
@@ -782,7 +783,7 @@ function Editor({ name, drawing, onOpen }: { name: string; drawing: Drawing; onO
           }}
         />
       )}
-      {askScale && <ScaleDialog scale={scale} onSet={setDrawingScale} onCancel={() => setAskScale(false)} />}
+      {askScale && <ScaleDialog scale={scale} onSet={setDrawingScale} onCancel={() => { setAskScale(false); focusCanvas(); }} />}
     </div>
   );
 }
