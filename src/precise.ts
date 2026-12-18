@@ -8,6 +8,11 @@
  *     (corners, ends, midpoints, centre, quadrants) looks for a point of the
  *     other geometry near it, and the nearest pair snaps together (alignSnap):
  *     a rectangle's corner onto another's corner, or onto its centre.
+ *   Resizing by a handle: the dragged edge's corners and midpoint (or the
+ *     dragged corner) move as the pointer does, along the handle's axes only,
+ *     and the nearest of them snaps to a point of the other geometry
+ *     (resizeSnap): a rectangle's bottom edge onto its neighbour's corner,
+ *     for exactly the same height.
  *   Ctrl click with a drawing tool: a box asks for the size (shapeFromSize).
  *
  * (Alt, held: no snapping. Ctrl drag: a copy. See DrawingApp.)
@@ -97,6 +102,84 @@ export function alignSnap(
     if (d < bestD - 1e-9) {
       bestD = d;
       best = { pointer: { x: origin.x + t.point.x - p.x, y: origin.y + t.point.y - p.y }, target: t, own: p };
+    }
+  }
+  return best;
+}
+
+/** A box's resize handle: the sides it drags ("s", "se", ...). */
+export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+export interface Box {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * The handle a resize that started at 'origin' drags: the box's sides within
+ * 'reach' screen px of it (Excalidraw draws its handles just outside the box).
+ * Null: not near a side.
+ */
+export function handleAt(origin: Point, box: Box, zoom: number, reach = 24): Handle | null {
+  const r = reach / zoom;
+  const inX = origin.x > box.minX - r && origin.x < box.maxX + r;
+  const inY = origin.y > box.minY - r && origin.y < box.maxY + r;
+  if (!inX || !inY) return null;
+  const near = (a: number, b: number) => Math.abs(a - b) <= r;
+  // A thin box has both sides in reach: the nearer one.
+  const pick = (a: number, lo: number, hi: number, l: string, h: string) =>
+    near(a, lo) || near(a, hi) ? (Math.abs(a - lo) <= Math.abs(a - hi) ? l : h) : "";
+  const v = pick(origin.y, box.minY, box.maxY, "n", "s");
+  const h = pick(origin.x, box.minX, box.maxX, "w", "e");
+  return ((v + h) || null) as Handle | null;
+}
+
+/** The points a handle drags: a corner, or an edge's two corners and its midpoint. */
+export function draggedPoints(box: Box, handle: Handle): Point[] {
+  const y = handle.includes("n") ? box.minY : handle.includes("s") ? box.maxY : null;
+  const x = handle.includes("w") ? box.minX : handle.includes("e") ? box.maxX : null;
+  if (x !== null && y !== null) return [{ x, y }];
+  const midX = (box.minX + box.maxX) / 2, midY = (box.minY + box.maxY) / 2;
+  if (y !== null) return [{ x: box.minX, y }, { x: box.maxX, y }, { x: midX, y }];
+  return [{ x: x!, y: box.minY }, { x: x!, y: box.maxY }, { x: x!, y: midY }];
+}
+
+/**
+ * Snapping a resize: the dragged points (see draggedPoints), moved as the
+ * pointer has moved along the handle's axes, look for a point of the other
+ * geometry; the nearest pair snaps together. Returns where the pointer should
+ * be for that, and the target; null: no snap. An edge handle moves along its
+ * own axis only, so its edge lines up with the target (the same height, say)
+ * even when the target is a little to the side.
+ */
+export function resizeSnap(
+  origin: Point,
+  pointer: Point,
+  box: Box,
+  handle: Handle,
+  elements: readonly SnapElement[],
+  resizing: ReadonlySet<string>,
+  q: { zoom: number; kinds: ReadonlySet<SnapKind> },
+): { pointer: Point; target: Snap } | null {
+  const kinds = new Set(ALIGN.filter((k) => q.kinds.has(k)));
+  if (!kinds.size) return null;
+  const movesX = /[ew]/.test(handle), movesY = /[ns]/.test(handle);
+  const dx = movesX ? pointer.x - origin.x : 0, dy = movesY ? pointer.y - origin.y : 0;
+  const others = elements.filter((e) => !resizing.has(e.id));
+  let best: { pointer: Point; target: Snap } | null = null;
+  let bestD = Infinity;
+  for (const p of draggedPoints(box, handle)) {
+    const at = { x: p.x + dx, y: p.y + dy };
+    const t = findSnap(at, others, { zoom: q.zoom, kinds });
+    if (!t) continue;
+    const d = Math.hypot(t.point.x - at.x, t.point.y - at.y);
+    if (d < bestD - 1e-9) {
+      bestD = d;
+      best = {
+        pointer: { x: movesX ? origin.x + t.point.x - p.x : pointer.x, y: movesY ? origin.y + t.point.y - p.y : pointer.y },
+        target: t,
+      };
     }
   }
   return best;

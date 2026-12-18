@@ -134,6 +134,18 @@ cd ymdraw && pnpm install && pnpm dev
 | `pnpm build` | Builds into `dist/`, with `THIRD_PARTY_NOTICES.txt` |
 | `pnpm payload` | Builds and packs `payload/ymdraw-<version>.tar.gz` (and its `.sha256`) for YmStudio |
 
+### 2026-12-18: `snapPointer` says which transform handle is dragged
+
+Fork commit [`1bd8257d`](https://github.com/StructuralPython/excalidraw/commit/1bd8257d237588482464501e22207b3a00b084a6).
+
+- **Change in Excalidraw:** While a resize or rotation handle is dragged, the context has `transformHandle` (`"n"`, `"se"`, `"rotation"`, ...); otherwise it is null.
+- **What it allows in ymdraw:** Snaps while resizing. The dragged edge's corners and midpoint (or the dragged corner) snap to the points of the other shapes, so a rectangle can be made exactly as tall as its neighbour. Telling a resize from a move needs the handle: a rectangle's outline, grabbed to move it, is right beside its edge handle.
+- **Code:**
+  - [`types.ts` 914–918](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/types.ts#L914-L918): `transformHandle` in `SnapPointerContext`
+  - [`App.tsx` 8209](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/components/App.tsx#L8209): `snappedScenePointer` takes it
+  - [`App.tsx` 8232](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/components/App.tsx#L8232): and passes it to the host
+  - [`App.tsx` 9101–9105](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/components/App.tsx#L9101-L9105): the drag handler gives the pointer-down state's handle
+
 ## In YmStudio
 
 YmStudio bundles ymdraw as a payload: a `.tar.gz` of the built app with a
