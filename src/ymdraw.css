@@ -129,3 +129,10 @@
 /* Excalidraw's hint under the toolbar sits on the grey now */
 .ymd-editor .excalidraw .HintViewer { color: #d9dde2; }
 .ymd-editor .excalidraw .HintViewer kbd { border-color: #aab1ba; color: #eef0f2; }
+.ymd-props-menu { min-width: 300px; padding: 8px; }
+.ymd-props-body { display: flex; flex-direction: column; gap: 5px; }
+.ymd-props-body > b { font-size: 13px; }
+.ymd-props-body > small { margin-top: -4px; color: #5d6470; font-size: 11.5px; }
+.ymd-props-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #c9ced4; border-radius: 6px; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
+.ymd-props-input:disabled { background: #f4f5f7; }
+.ymd-props-body .ymd-hint { margin: 2px 0 0; font-size: 11.5px; color: #5d6470; }

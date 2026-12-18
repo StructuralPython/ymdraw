@@ -27,11 +27,12 @@
  *   "text": its label (text bound to it) or "", "line_color": "#1e1e1e",
  *   "fill_color": "#a5d8ff" or null (none), "fill_style": "solid" | "hachure" | "cross-hatch" | "zigzag",
  *   "line_weight": paper mm, "line_type": a linetype id ("continuous", "hidden", "center"…),
- *   "opacity": 0 to 1
+ *   "opacity": 0 to 1, "properties": {"mark": "B1", ...} (named values typed for it; see properties.ts)
  */
 import { getCornerRadius } from "@excalidraw/element";
 import { linetypeOf } from "./linetypes";
 import { mmOf } from "./lineweights";
+import { parseProperties, propertiesText } from "./properties";
 import { MM_PER_PX, type DrawingScale } from "./scale";
 import { geometryOf, linePoints, type Point, type SnapElement } from "./snap";
 
@@ -47,6 +48,7 @@ export interface ShapeStyle {
   line_weight: number;
   line_type: string;
   opacity: number;
+  properties: Record<string, string>;
 }
 
 export type Shape = ShapeStyle & (
@@ -80,6 +82,7 @@ function styleOf(el: El, labels: Map<string, string>, dashedAs: string): ShapeSt
     line_weight: round(mmOf(el.strokeWidth ?? 1)),
     line_type: linetypeOf({ type: el.type, strokeStyle: el.strokeStyle ?? "solid", customData: el.customData }, dashedAs).id,
     opacity: round((el.opacity ?? 100) / 100),
+    properties: parseProperties(propertiesText(el)),
   };
 }
 

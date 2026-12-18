@@ -32,6 +32,8 @@ import { sized } from "./sized";
 import { COMMAND_KEYS, installShortcuts, KEY_OF, withKey, type Command } from "./shortcuts";
 import { mmOf, parseWeight, PENS, pxOf, reweigh, takesWeight, WEIGHT_KEYS, weightsPx, type WeightKey, type Weights } from "./lineweights";
 import { dashPx, LINETYPES, linetypeOf, resolveDash, takesLinetype, withLinetype } from "./linetypes";
+import { propertiesText, withProperties } from "./properties";
+import { isGeometry } from "./geometryExport";
 import "./ymdraw.css";
 
 /** The linetype for new lines; Excalidraw's own "dashed" draws as this one (Hidden while new lines are continuous). */
@@ -133,6 +135,8 @@ function Editor({ name, drawing, onOpen, hostPage }: {
   const [snapOn, setSnapOn] = useState(true);
   /** The linetype the menu shows: the selection's (or "mixed"), else the one for new lines. */
   const [shownLinetype, setShownLinetype] = useState("continuous");
+  // The selected shapes' properties: their ids (none: nothing that takes them), and the text if they share it.
+  const [selProps, setSelProps] = useState<{ ids: string; text: string; mixed: boolean }>({ ids: "", text: "", mixed: false });
   const [weights, setWeights] = useState<Weights>(drawing.weights);
   const weightsRef = useRef(weights);
   /** The selection's lineweight (mm): a value, "mixed", or null with nothing that takes one selected. */
@@ -504,6 +508,10 @@ function Editor({ name, drawing, onOpen, hostPage }: {
         const ws = new Set(elementsNow().filter((e: any) => appState.selectedElementIds[e.id] && takesWeight(e)).map((e) => mmOf(e.strokeWidth)));
         const w = ws.size === 0 ? null : ws.size === 1 ? [...ws][0] : "mixed";
         setSelWeight((was) => (was === w ? was : w));
+        const shapes = elementsNow().filter((e: any) => appState.selectedElementIds[e.id] && isGeometry(e as any));
+        const texts = new Set(shapes.map((e) => propertiesText(e as any)));
+        const p = { ids: shapes.map((e) => e.id).join(" "), text: texts.size === 1 ? [...texts][0] : "", mixed: texts.size > 1 };
+        setSelProps((was) => (was.ids === p.ids && was.text === p.text && was.mixed === p.mixed ? was : p));
       }
       const hash = hashElementsVersion(api.current?.getSceneElementsIncludingDeleted() ?? elements);
       if (saved.current === null) saved.current = hash;
@@ -702,6 +710,16 @@ function Editor({ name, drawing, onOpen, hostPage }: {
     const selected = api.current.getAppState().selectedElementIds;
     api.current.updateScene({
       elements: api.current.getSceneElementsIncludingDeleted().map((e: any) => (selected[e.id] && !e.isDeleted && takesWeight(e) ? newElementWith(e, { strokeWidth: pxOf(mm) }) : e)),
+      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+    });
+  };
+
+  /** The selected shapes take these properties (all of them: one text for every shape selected). */
+  const setProperties = (text: string) => {
+    if (!api.current) return;
+    const selected = api.current.getAppState().selectedElementIds;
+    api.current.updateScene({
+      elements: api.current.getSceneElementsIncludingDeleted().map((e: any) => (selected[e.id] && isGeometry(e) ? newElementWith(e, withProperties(e, text) as any) : e)),
       captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
   };
@@ -1034,6 +1052,14 @@ function Editor({ name, drawing, onOpen, hostPage }: {
           <p className="ymd-hint">Sizes are on paper, so they print the same at any scale.</p>
         </div>
       </details>
+      <details className="ymd-dropdown ymd-props">
+        <summary className={selProps.text ? "active" : ""} title="Properties: named values for the selected shapes (mark, grade, load…), for calculations">
+          Properties
+        </summary>
+        <div className="ymd-menu ymd-props-menu">
+          <PropertiesEditor key={selProps.ids} ids={selProps.ids} value={selProps.text} mixed={selProps.mixed} onCommit={setProperties} />
+        </div>
+      </details>
       <details className="ymd-dropdown ymd-snaps">
         <summary className={snapOn ? "active" : ""} title={withKey("Object snaps: on or off", KEY_OF.snaps) + ". Hold Alt: off while dragging"}>
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
@@ -1255,6 +1281,38 @@ function WeightInput({ value, placeholder, disabled, onCommit }: { value: number
         if (e.key === "Enter") commit();
       }}
     />
+  );
+}
+
+/** The selected shapes' properties, "key: value" a line; kept when the field is left or on Ctrl+Enter. */
+function PropertiesEditor({ ids, value, mixed, onCommit }: { ids: string; value: string; mixed: boolean; onCommit: (text: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const n = ids ? ids.split(" ").length : 0;
+  const commit = () => {
+    if (text !== value || (mixed && text)) onCommit(text);
+  };
+  return (
+    <div className="ymd-props-body">
+      <b>Properties</b>
+      <small>{n === 0 ? "Select a shape or line to give it properties" : n === 1 ? "Of the selected shape" : `Of the ${n} selected shapes`}</small>
+      <textarea
+        className="ymd-props-input"
+        rows={6}
+        spellCheck={false}
+        value={text}
+        disabled={n === 0}
+        placeholder={mixed ? "Different on each: what you type replaces them all" : "mark: B1\ngrade: 350W\nload: 12 kN/m"}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation(); // Excalidraw's shortcuts stay out of the field
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) commit();
+          if (e.key === "Escape") setText(value);
+        }}
+      />
+      <p className="ymd-hint">One a line, <code>key: value</code>. They don't show on the drawing; a calculation gets them as the shape's <code>properties</code>.</p>
+    </div>
   );
 }
 
