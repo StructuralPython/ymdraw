@@ -86,7 +86,7 @@ export function buildDimension(data: DimensionData, scale: DrawingScale, old?: M
     if (!prev) return fresh;
     const { id, groupIds, seed, index, frameId, boundElements, opacity, link, version } = prev;
     // newElementWith bumps the version past the old one's, so the change wins everywhere.
-    return newElementWith({ ...fresh, id, groupIds, seed, index, frameId, boundElements, opacity, link, version } as any, {}) as ExcalidrawElement;
+    return newElementWith({ ...fresh, id, groupIds, seed, index, frameId, boundElements, opacity, link, version } as any, {}, true) as ExcalidrawElement;
   });
 }
 
