@@ -75,6 +75,9 @@
 .ymd-quick { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ymd-quick > span { font-size: 12px; color: #5d6470; margin-right: 2px; }
 .ymd-quick button, .ymd-pick, .ymd-sides button { border: 1px solid #d5d9de; background: #fff; border-radius: 6px; padding: 4px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.ymd-pick.waiting { border-color: #6965db; background: #f1f0ff; color: #4a45b8; font-weight: 600; animation: ymd-wait 1.2s ease-in-out infinite; }
+@keyframes ymd-wait { 50% { box-shadow: 0 0 0 3px rgba(105, 101, 219, .25); } }
+.ymd-picking .excalidraw canvas.interactive { cursor: crosshair !important; }
 .ymd-quick button:hover, .ymd-pick:hover, .ymd-sides button:hover:not(:disabled) { background: #f1f0ff; }
 .ymd-sides { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 2px 0; }
 .ymd-sides > div { display: flex; gap: 6px; }

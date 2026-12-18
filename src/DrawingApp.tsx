@@ -9,7 +9,7 @@ import { arrayCopies, arraySelection, attachCopies, boundsOf, offsetOf, type Arr
 import { ArrayDialog } from "./ArrayDialog";
 import { TransformDialog, type Target } from "./TransformDialog";
 import { applyTransform, ghostOf } from "./transformElements";
-import { boxCenter, centroidOf, extentsOf, outlineOf, type Op } from "./transform";
+import { boxCenter, centroidOf, extentsOf, outlineOf, pivotMarks, type Op } from "./transform";
 import { dimensionGroups } from "./dimensionElements";
 import { newLeader, type Frame } from "./leader";
 import { buildLeader, followLeaders, leaderGroups } from "./leaderElements";
@@ -532,16 +532,20 @@ function Editor({ name, drawing, onOpen, hostPage }: {
   /** Back from picking: the selection tool, with the Transform dialog's selection selected again. */
   const endPick = () => {
     picking.current = null;
+    setPickingWhat(null);
     stores.snap.set(null);
     api.current?.setActiveTool({ type: "selection" });
     const ids = transformIds.current;
     if (ids && api.current) api.current.updateScene({ appState: { selectedElementIds: Object.fromEntries(ids.map((id) => [id, true])) } as any });
   };
   const transformIds = useRef<string[] | null>(null);
+  /** What the pick tool is picking, for the dialog to show that it waits for a click. */
+  const [pickingWhat, setPickingWhat] = useState<"point" | "elements" | null>(null);
 
   const startPick = (what: "point" | "elements", then: (t: Target) => void) => {
     if (!api.current) return;
     picking.current = { what, then };
+    setPickingWhat(what);
     api.current.setActiveTool({ type: "custom", customType: PICK, locked: true });
     api.current.setToast({ message: what === "point" ? "Click a point (snaps work). Esc: back." : "Click what to align to. Esc: back.", duration: 2500 });
   };
@@ -1163,7 +1167,7 @@ function Editor({ name, drawing, onOpen, hostPage }: {
   );
 
   return (
-    <div className="ymd-editor">
+    <div className={pickingWhat ? "ymd-editor ymd-picking" : "ymd-editor"}>
       <PageLayer view={stores.view} page={page} at={pageAt} />
       <Excalidraw
         onExcalidrawAPI={(a) => {
@@ -1221,9 +1225,11 @@ function Editor({ name, drawing, onOpen, hostPage }: {
             count={els.length}
             selfExtents={ext}
             selfCentroid={centroidOf(els.filter((e: any) => !e.customData?.ymdraw) as any) ?? boxCenter(ext)}
-            onPreview={(op) => stores.ghost.set(op ? ghostOf(els, op) : [])}
+            onPreview={(op) => stores.ghost.set(op ? [...ghostOf(els, op), ...pivotMarks(op, stores.view.get().zoom)] : [])}
             onApply={applyTransformNow}
             onPick={startPick}
+            picking={pickingWhat}
+            onEndPick={endPick}
             onCancel={closeTransform}
           />
         );
