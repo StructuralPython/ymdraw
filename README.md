@@ -35,7 +35,7 @@ Upstream base: [`0d012180`](https://github.com/excalidraw/excalidraw/commit/0d01
 Fork commit [`b317d96e`](https://github.com/StructuralPython/excalidraw/commit/b317d96e288b02a41e2e9f676040ac2077e3dd99).
 
 - **Change in Excalidraw:** Called wherever the pointer becomes a scene position for drawing: hovering while a line is drawn, pointer down, adding a line point, dragging. The host gets the phase, tool, zoom and the element and points that are moving, and returns a point to use or `null`.
-- **What it allows in ymdraw:** Object snaps: endpoint, midpoint, centre, quadrant, intersection, perpendicular and nearest. A snapped point lands exactly on the geometry, not just near it; base-point moves and copies use it too.
+- **What it allows in ymdraw:** Object snaps: endpoint, midpoint, centre, quadrant, intersection, perpendicular and nearest. A snapped point lands exactly on the geometry, not just near it. Moves and copies use it too: grabbed at one of its points, that point lands on the snap (a base point); grabbed anywhere else, a shape's corners, ends, midpoints and centre snap to the points of the rest as it comes near them.
 - **Code:**
   - [`types.ts` 905–916](https://github.com/StructuralPython/excalidraw/blob/b317d96e288b02a41e2e9f676040ac2077e3dd99/packages/excalidraw/types.ts#L905-L916): `SnapPointerContext`, what the host is told
   - [`types.ts` 1135–1144](https://github.com/StructuralPython/excalidraw/blob/b317d96e288b02a41e2e9f676040ac2077e3dd99/packages/excalidraw/types.ts#L1135-L1144): the `snapPointer` prop
@@ -107,6 +107,17 @@ Fork commit [`54759976`](https://github.com/StructuralPython/excalidraw/commit/5
   - [`HelpDialog.tsx` 284–289](https://github.com/StructuralPython/excalidraw/blob/54759976cac9307ba3deaf6dc65df1f66bcc9108/packages/excalidraw/components/HelpDialog.tsx#L284-L289): the lock key in the help
   - [`HelpDialog.tsx` 434–439](https://github.com/StructuralPython/excalidraw/blob/54759976cac9307ba3deaf6dc65df1f66bcc9108/packages/excalidraw/components/HelpDialog.tsx#L434-L439): deep select's wording
   - [`index.tsx` 653–656](https://github.com/StructuralPython/excalidraw/blob/54759976cac9307ba3deaf6dc65df1f66bcc9108/packages/excalidraw/index.tsx#L653-L656): both exported
+
+### 2026-12-18: `setDirectionalBoxSelection`
+
+Fork commit [`1277fc0d`](https://github.com/StructuralPython/excalidraw/commit/1277fc0dd09f042a39b31d7cb2236db5eacf332c).
+
+- **Change in Excalidraw:** with `setDirectionalBoxSelection({ right, left })`, the selection box's mode follows the drag direction: left to right selects what's wholly inside ("contain"), right to left what the box touches ("overlap"). The box is filled with that direction's colour. Without it, the box uses `appState.boxSelectionMode` as upstream does.
+- **What it allows in ymdraw:** window and crossing selection as in CAD: drag left to right (blue) to select only what's wholly inside the box, right to left (green) to select everything it touches.
+- **Code:**
+  - [`constants.ts` 654–674](https://github.com/StructuralPython/excalidraw/blob/1277fc0dd09f042a39b31d7cb2236db5eacf332c/packages/common/src/constants.ts#L654-L674): `setDirectionalBoxSelection`, the direction, the mode and the fill
+  - [`App.selectionTool.ts` 1089–1098](https://github.com/StructuralPython/excalidraw/blob/1277fc0dd09f042a39b31d7cb2236db5eacf332c/packages/excalidraw/components/App.selectionTool.ts#L1089-L1098): the direction from the box, and the mode it selects with
+  - [`renderElement.ts` 1004](https://github.com/StructuralPython/excalidraw/blob/1277fc0dd09f042a39b31d7cb2236db5eacf332c/packages/element/src/renderElement.ts#L1004): the box's fill
 
 ```sh
 git clone -b ym/drafting https://github.com/StructuralPython/excalidraw.git excalidraw-ym

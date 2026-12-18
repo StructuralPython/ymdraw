@@ -25,9 +25,9 @@ import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind 
 import { createStore } from "./store";
 import { readDrawing, writeDrawing, type Drawing } from "./svgFile";
 import { setLineDashResolver } from "@excalidraw/element";
-import { ROUNDNESS, setDragCopyKey, setStrokeWidthPresets } from "@excalidraw/common";
+import { ROUNDNESS, setDirectionalBoxSelection, setDragCopyKey, setStrokeWidthPresets } from "@excalidraw/common";
 import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
-import { baseOf, moveSnap, ortho, shapeFromSize, SIZE_FIELDS, type Shape, type SizeTool } from "./precise";
+import { alignSnap, moveSnap, ortho, ownBase, ownPoints, shapeFromSize, SIZE_FIELDS, type Shape, type SizeTool } from "./precise";
 import { sized } from "./sized";
 import { COMMAND_KEYS, installShortcuts, KEY_OF, withKey, type Command } from "./shortcuts";
 import { mmOf, parseWeight, PENS, pxOf, reweigh, takesWeight, WEIGHT_KEYS, weightsPx, type WeightKey, type Weights } from "./lineweights";
@@ -41,6 +41,11 @@ const dashedAs = () => (newLinetype.id === "continuous" ? "hidden" : newLinetype
 setLineDashResolver((el) => resolveDash(el as any, dashedAs()));
 // Alt held means snaps off (Alternate points), so copying a drag is Ctrl (more Control).
 setDragCopyKey("ctrlOrCmd");
+// Box selection as in CAD: left to right selects what's wholly inside the box
+// (a window, blue); right to left, what the box touches (crossing, green).
+export const WINDOW_FILL = "rgba(37, 99, 235, 0.14)";
+export const CROSSING_FILL = "rgba(22, 163, 74, 0.16)";
+setDirectionalBoxSelection({ right: WINDOW_FILL, left: CROSSING_FILL });
 // Single-key commands, AutoCAD style (shortcuts.ts).
 installShortcuts();
 
@@ -160,8 +165,10 @@ function Editor({ name, drawing, onOpen, hostPage }: {
   const altHeld = useRef(false);
   /** Where a move of the selection started (its base point is found from here). */
   const moveOrigin = useRef<Point | null>(null);
-  /** The moving selection's own point nearest the grab, found before anything moves. */
-  const moveBase = useRef<Point | null>(null);
+  /** The moving selection's own point at the grab (null: grabbed elsewhere; undefined: not found yet), found before anything moves. */
+  const moveBase = useRef<Point | null | undefined>(undefined);
+  /** The moving selection's own points, where they were when the move started (precise.ts alignSnap). */
+  const moveOwn = useRef<Point[]>([]);
   /** The scene as it was when the move started: copied, as Excalidraw moves elements in place. */
   const moveScene = useRef<readonly unknown[]>([]);
   // Leaders and callouts: the frame new ones get, and the note being typed (tip and elbow placed).
@@ -226,7 +233,7 @@ function Editor({ name, drawing, onOpen, hostPage }: {
         stores.snap.set(null);
         if (ctx.phase === "down") {
           moveOrigin.current = point;
-          moveBase.current = null;
+          moveBase.current = undefined;
           moveScene.current = elementsNow().map((e) => ({ ...e }));
         }
         if (ctx.phase !== "drag" || !moveOrigin.current) return null;
@@ -235,10 +242,18 @@ function Editor({ name, drawing, onOpen, hostPage }: {
         if (!moving.size) return null;
         // The base, on the first drag event: nothing has moved yet, and a Ctrl-drag
         // hasn't yet swapped the selection for the copies (new ids, not in the snapshot).
-        moveBase.current ??= baseOf(moveOrigin.current, moveScene.current as any, moving, ctx.zoom);
+        if (moveBase.current === undefined) {
+          moveBase.current = ownBase(moveOrigin.current, moveScene.current as any, moving, ctx.zoom);
+          moveOwn.current = moveBase.current ? [] : ownPoints(moveScene.current as any, moving);
+        }
         if (altHeld.current || !live.current.snapOn) return null;
         if (st.isResizing || st.isRotating || st.selectionElement || st.editingTextElement) return null;
-        const m = moveSnap(moveOrigin.current, point, elementsNow() as any, moving, { zoom: ctx.zoom, kinds: live.current.kinds }, moveBase.current);
+        const q = { zoom: ctx.zoom, kinds: live.current.kinds };
+        // Grabbed at one of its points: that point goes onto what the pointer snaps to.
+        // Grabbed elsewhere: whichever of its points comes near a point of the rest snaps to it.
+        const m = moveBase.current
+          ? moveSnap(moveOrigin.current, point, elementsNow() as any, moving, q, moveBase.current)
+          : alignSnap(moveOrigin.current, point, moveOwn.current, elementsNow() as any, moving, q);
         stores.snap.set(m?.target ?? null);
         return m?.pointer ?? null;
       }

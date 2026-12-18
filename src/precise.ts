@@ -2,14 +2,17 @@
  * Drafting with precision: pure, so it is tested without the editor.
  *
  *   Shift while dragging: orthogonal (straight across or straight up).
- *   Moving the selection: by a base point. The grabbed point snaps to the
- *     selection's own nearest point, and that point lands on what the
- *     pointer snaps to, so a joist's end goes exactly onto a beam.
+ *   Moving the selection: grabbed at one of its own points (a base point),
+ *     that point lands on what the pointer snaps to, so a joist's end goes
+ *     exactly onto a beam. Grabbed anywhere else, each of its own points
+ *     (corners, ends, midpoints, centre, quadrants) looks for a point of the
+ *     other geometry near it, and the nearest pair snaps together (alignSnap):
+ *     a rectangle's corner onto another's corner, or onto its centre.
  *   Ctrl click with a drawing tool: a box asks for the size (shapeFromSize).
  *
  * (Alt, held: no snapping. Ctrl drag: a copy. See DrawingApp.)
  */
-import { findSnap, type Point, type Snap, type SnapElement, type SnapKind } from "./snap";
+import { findSnap, keyPoints, type Point, type Snap, type SnapElement, type SnapKind } from "./snap";
 import { parseLength, sceneLength, type DrawingScale } from "./scale";
 
 /** The point straight across or straight up from 'from', whichever is nearer to 'p'. */
@@ -17,7 +20,8 @@ export function ortho(p: Point, from: Point): Point {
   return Math.abs(p.x - from.x) >= Math.abs(p.y - from.y) ? { x: p.x, y: from.y } : { x: from.x, y: p.y };
 }
 
-const OWN: ReadonlySet<SnapKind> = new Set<SnapKind>(["end", "mid", "cen", "quad", "nea"]);
+// A base point is one of the selection's points; grabbed elsewhere (on an outline, say), its points align instead.
+const OWN: ReadonlySet<SnapKind> = new Set<SnapKind>(["end", "mid", "cen", "quad"]);
 
 /**
  * Where the pointer should be for a move to land exactly: the base point
@@ -43,8 +47,59 @@ export function moveSnap(
 
 /** The moving elements' own point nearest the grab (else the grab itself). Ask before they move. */
 export function baseOf(origin: Point, elements: readonly SnapElement[], moving: ReadonlySet<string>, zoom: number): Point {
+  return ownBase(origin, elements, moving, zoom) ?? origin;
+}
+
+/** The moving elements' own point at the grab, or null when the grab isn't at one of them. */
+export function ownBase(origin: Point, elements: readonly SnapElement[], moving: ReadonlySet<string>, zoom: number): Point | null {
   const own = elements.filter((e) => moving.has(e.id));
-  return findSnap(origin, own, { zoom, kinds: OWN })?.point ?? origin;
+  return findSnap(origin, own, { zoom, kinds: OWN })?.point ?? null;
+}
+
+/** Point-to-point snaps for a moving selection's own points ('per' needs a 'from'; 'nea' would catch any edge). */
+const ALIGN: readonly SnapKind[] = ["end", "mid", "cen", "quad", "int"];
+/** More own points than this (a big selection): only its first ones are tried, so a drag stays quick. */
+export const MAX_OWN_POINTS = 400;
+
+/** The moving elements' own snap points, before they move. */
+export function ownPoints(elements: readonly SnapElement[], moving: ReadonlySet<string>): Point[] {
+  const out: Point[] = [];
+  for (const e of elements) if (moving.has(e.id)) for (const k of keyPoints(e)) if (out.length < MAX_OWN_POINTS) out.push(k.point);
+  return out;
+}
+
+/**
+ * Snapping a selection moved by hand: each of its own points ('own', where they
+ * were when the move started), moved as the pointer has moved, looks for a point
+ * of the other geometry within the snap radius; the nearest pair snaps together.
+ * Returns where the pointer should be for that, the target, and which own point
+ * it is; null when no own point is near anything.
+ */
+export function alignSnap(
+  origin: Point,
+  pointer: Point,
+  own: readonly Point[],
+  elements: readonly SnapElement[],
+  moving: ReadonlySet<string>,
+  q: { zoom: number; kinds: ReadonlySet<SnapKind>; radius?: number },
+): { pointer: Point; target: Snap; own: Point } | null {
+  const kinds = new Set(ALIGN.filter((k) => q.kinds.has(k)));
+  if (!kinds.size || !own.length) return null;
+  const others = elements.filter((e) => !moving.has(e.id));
+  const dx = pointer.x - origin.x, dy = pointer.y - origin.y;
+  let best: { pointer: Point; target: Snap; own: Point } | null = null;
+  let bestD = Infinity;
+  for (const p of own) {
+    const at = { x: p.x + dx, y: p.y + dy };
+    const t = findSnap(at, others, { zoom: q.zoom, kinds, radius: q.radius });
+    if (!t) continue;
+    const d = Math.hypot(t.point.x - at.x, t.point.y - at.y);
+    if (d < bestD - 1e-9) {
+      bestD = d;
+      best = { pointer: { x: origin.x + t.point.x - p.x, y: origin.y + t.point.y - p.y }, target: t, own: p };
+    }
+  }
+  return best;
 }
 
 export type SizeTool = "line" | "rectangle" | "diamond" | "ellipse";

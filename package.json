@@ -1,6 +1,6 @@
 {
   "name": "ymdraw",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Drawings to scale for YmStudio: Excalidraw with object snaps, a drawing scale and dimensions",
   "license": "Apache-2.0",

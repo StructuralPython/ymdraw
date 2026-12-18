@@ -143,6 +143,12 @@ function featuresOf(el: SnapElement, skip: readonly number[] | null) {
   return { pts, segs };
 }
 
+/** An element's own snap points (ends and corners, midpoints, centre, quadrants), where it is now. */
+export function keyPoints(el: SnapElement): { point: Point; kind: SnapKind }[] {
+  if (el.isDeleted || isAnnotation(el)) return [];
+  return featuresOf(el, null).pts.map(({ point, kind }) => ({ point, kind }));
+}
+
 /** Where the lines through two segments cross (not only within them), or null when parallel. */
 export function lineIntersection(a: Point, b: Point, c: Point, d: Point): Point | null {
   const r = { x: b.x - a.x, y: b.y - a.y }, s = { x: d.x - c.x, y: d.y - c.y };
