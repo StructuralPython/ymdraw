@@ -186,8 +186,12 @@ export function followDimensions(
       const c0 = placing(d);
       const expected = c0 && dimensionGeometry(d.a, d.b, c0, d.mode, d.axis)?.line[0];
       if (expected && Math.hypot(line.x - expected.x, line.y - expected.y) > EPS) {
+        // The line moved. Only the part of that move that A didn't make changes the
+        // offset: moving the dimension with what it measures (a group, a selection)
+        // keeps its offset.
         const uWas = dimensionDirection(d.a, d.b, d.mode, d.axis)!;
-        offset = dot(sub({ x: line.x, y: line.y }, d.a), normal(uWas));
+        const lineMove = sub({ x: line.x, y: line.y }, expected);
+        offset = d.offset + dot(sub(lineMove, sub(a, d.a)), normal(uWas));
       }
     }
     const moved = Math.hypot(a.x - d.a.x, a.y - d.a.y) > EPS || Math.hypot(b.x - d.b.x, b.y - d.b.y) > EPS || Math.abs(offset - d.offset) > EPS;
