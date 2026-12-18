@@ -64,6 +64,7 @@ export async function writeDrawing(
   scale: DrawingScale | null,
   weights: Weights,
   page: { page: Page; at: Point } | null = null,
+  dashedAs = "hidden",
 ): Promise<string> {
   const elements = api.getSceneElements().filter((e) => !e.isDeleted);
   const svg = await exportScene({
@@ -91,10 +92,10 @@ export async function writeDrawing(
       if (clip) clipTo(svg, clip);
     }
   }
-  // The drawn geometry, for ymprint (a namespace gets it as a shapely GeometryCollection).
+  // The drawn geometry and its style, for ymprint (a namespace gets it as Drawing objects).
   const meta = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "metadata");
   meta.setAttribute("id", GEOMETRY_ID);
-  meta.textContent = JSON.stringify(exportGeometry(api.getSceneElements() as any, scale ?? DEFAULT_SCALE));
+  meta.textContent = JSON.stringify(exportGeometry(api.getSceneElements() as any, scale ?? DEFAULT_SCALE, dashedAs));
   svg.appendChild(meta);
   return new XMLSerializer().serializeToString(svg);
 }
