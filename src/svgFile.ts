@@ -6,6 +6,7 @@
 import { exportScene, getCommonBounds, loadFromBlob } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { exportGeometry, GEOMETRY_ID } from "./geometryExport";
+import { inlineImages, printableFiles } from "./printable";
 import { EXCALIDRAW_WEIGHTS, ISO_WEIGHTS, WEIGHTS_ATTRIBUTE, weightsAttribute, weightsFromAttribute, type Weights } from "./lineweights";
 import { atAttribute, atFromAttribute, clipFor, PAGE_AT_ATTRIBUTE, PAGE_ATTRIBUTE, pageAttribute, pageFromAttribute, pageRects, type Page, type Point } from "./page";
 import { DEFAULT_SCALE, MM_PER_PX, scaleAttributes, scaleFromAttributes, type DrawingScale } from "./scale";
@@ -69,7 +70,8 @@ export async function writeDrawing(
   const elements = api.getSceneElements().filter((e) => !e.isDeleted);
   const svg = await exportScene({
     type: "svg",
-    data: { elements: api.getSceneElements(), appState: api.getAppState() as any, files: api.getFiles() },
+    // Images svglib can't draw (WebP, GIF, ...) as PNG, so they print (printable.ts).
+    data: { elements: api.getSceneElements(), appState: api.getAppState() as any, files: await printableFiles(api.getFiles()) },
     config: { canvasBackgroundColor: false, padding: PADDING, embedScene: true },
   });
   const w = parseFloat(svg.getAttribute("width") ?? "0"), h = parseFloat(svg.getAttribute("height") ?? "0");
@@ -79,6 +81,8 @@ export async function writeDrawing(
   if (scale) for (const [k, v] of Object.entries(scaleAttributes(scale))) svg.setAttribute(k, v);
   svg.setAttribute("data-ymdraw", "1");
   svg.setAttribute(WEIGHTS_ATTRIBUTE, weightsAttribute(weights));
+  // Images as plain <image>s, which svglib (ymprint) prints at any size (printable.ts).
+  inlineImages(svg);
   nestGroups(svg, api.getSceneElements());
   // Then the clip (round the groups too).
   if (page) {
