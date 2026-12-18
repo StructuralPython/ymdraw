@@ -19,7 +19,22 @@ describe("geometry for the namespace", () => {
     expect(box.type).toBe("polygon");
     // The box's top edge is 2 m up; its corners go top left, top right, bottom right, bottom left.
     expect(box.points).toEqual([[0, 2], [4, 2], [4, 0], [0, 0]]);
-    expect(beam).toEqual({ type: "line", points: [[0, 2], [4, 2]], closed: false, curved: false });
+    expect(beam).toMatchObject({ type: "line", points: [[0, 2], [4, 2]], closed: false, curved: false });
+  });
+  it("carries each shape's style: colours, lineweight, linetype, opacity and label", () => {
+    const els = [
+      { ...base, id: "col", type: "rectangle", x: 0, y: 0, width: 40, height: 40, strokeColor: "#e03131", backgroundColor: "#a5d8ff",
+        fillStyle: "hachure", strokeWidth: 2, strokeStyle: "dashed", opacity: 60, customData: { ymdrawLinetype: "center" } },
+      { ...base, id: "lbl", type: "text", x: 5, y: 5, width: 10, height: 10, containerId: "col", text: "C1", originalText: "C1" },
+      { ...base, id: "wall", type: "line", x: 0, y: 0, width: 0, height: 0, points: [[0, 0], [80, 0]], strokeColor: "#1e1e1e",
+        backgroundColor: "transparent", strokeWidth: 1, strokeStyle: "dashed", opacity: 100 },
+    ];
+    const [col, wall] = exportGeometry(els, m50, "phantom").shapes as any[];
+    expect(col).toMatchObject({ id: "col", kind: "rectangle", text: "C1", line_color: "#e03131", fill_color: "#a5d8ff",
+      fill_style: "hachure", line_type: "center", opacity: 0.6 });
+    expect(col.line_weight).toBeCloseTo(2 * MM_PER_PX, 3);
+    // Dashed without a name: the linetype dashes draw as. No fill: null.
+    expect(wall).toMatchObject({ kind: "line", text: "", fill_color: null, line_type: "phantom", opacity: 1 });
   });
   it("leaves out text, arrows and annotations", () => {
     const g = exportGeometry(

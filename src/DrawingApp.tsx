@@ -316,7 +316,7 @@ function Editor({ name, drawing, onOpen, hostPage }: {
 
   const save = useCallback(async () => {
     if (!api.current) return;
-    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null, weightsRef.current, pageRef.current);
+    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null, weightsRef.current, pageRef.current, dashedAs());
     saved.current = hashElementsVersion(api.current.getSceneElementsIncludingDeleted());
     markDirty(false);
     if (hosted) send({ type: "ymdraw:save", name, svg });
