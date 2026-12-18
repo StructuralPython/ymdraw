@@ -2,6 +2,9 @@
 .ymd-loading { display: grid; place-items: center; height: 100%; font: 15px Inter, system-ui, sans-serif; color: #5d6470; }
 
 .ymd-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; overflow: visible; }
+.ymd-handles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; overflow: visible; }
+.ymd-tip-handle { pointer-events: all; fill: #fff; stroke: #6965db; stroke-width: 2.5; cursor: move; }
+.ymd-tip-handle:hover { fill: #6965db; }
 .ymd-marker rect, .ymd-marker polygon, .ymd-marker circle, .ymd-marker path { fill: none; stroke: #00a862; stroke-width: 2; }
 .ymd-marker text { font: 600 11px Inter, system-ui, sans-serif; fill: #006b3e; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 .ymd-preview { stroke: #00a862; stroke-width: 1.25; stroke-dasharray: 5 4; }

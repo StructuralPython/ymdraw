@@ -12,7 +12,8 @@ import { applyTransform, ghostOf } from "./transformElements";
 import { boxCenter, centroidOf, extentsOf, outlineOf, pivotMarks, type Op } from "./transform";
 import { dimensionGroups } from "./dimensionElements";
 import { newLeader, type Frame } from "./leader";
-import { buildLeader, followLeaders, leaderGroups } from "./leaderElements";
+import { anchorAt, buildLeader, followLeaders, leaderGroups, selectedLeaderTip, setLeaderTip } from "./leaderElements";
+import { LeaderHandle, type TipHandle } from "./LeaderHandle";
 import { pickElement, polyOf, wastePoints } from "./trim";
 import { applyTrim, trimAt } from "./trimElements";
 import { hosted, onHostMessage, send } from "./host";
@@ -159,6 +160,8 @@ function Editor({ name, drawing, onOpen, hostPage }: {
       arrayPreview: createStore<Box[]>([]),
       ghost: createStore<Point[][]>([]),
       nodes: createStore<NodeMark[]>([]),
+      /** The selected leader's tip, for its handle. */
+      tipHandle: createStore<TipHandle>(null),
     }),
     [],
   );
@@ -498,6 +501,7 @@ function Editor({ name, drawing, onOpen, hostPage }: {
         const holding = appState.cursorButton === "down" ? new Set(Object.keys(appState.selectedElementIds)) : new Set<string>();
         followDimensions(api.current, live.current.scale, nodeIndex.current, { holding, seen: seenDimensions.current });
         followLeaders(api.current, nodeIndex.current, { holding, seen: seenLeaders.current });
+        stores.tipHandle.set(selectedLeaderTip(api.current.getSceneElements(), appState.selectedElementIds));
         if (changed.size && showNodesRef.current) publishNodes();
       }
       if (api.current) {
@@ -782,6 +786,27 @@ function Editor({ name, drawing, onOpen, hostPage }: {
 
   /** Keys go back to the drawing (Ctrl Z, tools) when a dialog closes. */
   const focusCanvas = () => queueMicrotask(() => (document.querySelector(".excalidraw-container") as HTMLElement | null)?.focus());
+
+  /** The tip handle dragged: the tip goes where the pointer snaps (live, not an undo step yet). */
+  const dragTip = (gid: string, p: Point, alt: boolean) => {
+    if (!api.current) return;
+    const s = alt || !live.current.snapOn ? null : snapAt(p, stores.view.get().zoom, [], null);
+    if (alt) stores.snap.set(null);
+    const tip = s?.point ?? p;
+    // EVENTUALLY: part of the undo step made when it is let go.
+    setLeaderTip(api.current, gid, tip, { kind: "free", point: tip }, CaptureUpdateAction.EVENTUALLY);
+  };
+  /** The tip handle let go: the tip is anchored to what is there, as one undo step. */
+  const dropTip = (gid: string, p: Point, alt: boolean) => {
+    if (!api.current) return;
+    const s = alt || !live.current.snapOn ? null : snapAt(p, stores.view.get().zoom, [], null);
+    stores.snap.set(null);
+    const tip = s?.point ?? p;
+    const all = elementsNow();
+    const byId = (id: string) => all.find((e) => e.id === id) as any;
+    const anchor = s ? chooseAnchors(nodeIndex.current, s, s, byId).a ?? s.anchor ?? { kind: "free" as const, point: tip } : anchorAt(tip, nodeIndex.current, all as any);
+    setLeaderTip(api.current, gid, tip, anchor, CaptureUpdateAction.IMMEDIATELY);
+  };
 
   /** The note typed for a leader or callout: it is made, its tip anchored to what it points at. */
   const commitNote = (text: string) => {
@@ -1225,6 +1250,7 @@ function Editor({ name, drawing, onOpen, hostPage }: {
         />
       )}
       <PageHandle view={stores.view} page={page} at={pageAt} onMove={movePage} outside={stores.outside} />
+      <LeaderHandle view={stores.view} handle={stores.tipHandle} onDrag={dragTip} onDrop={dropTip} />
       <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} scale={scale} />
       {transformOf && (() => {
         const els = transformElementsNow();

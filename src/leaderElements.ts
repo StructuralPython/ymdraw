@@ -6,10 +6,12 @@
  * part in customData.ymdrawPart, so plain Excalidraw still shows them.
  *
  * followLeaders keeps them up to date on every change: the tip follows what
- * it points at; dragging the leader (or just its note) moves the note, and
- * it keeps pointing at the same thing; dragging the line's first point
+ * it points at; dragging the leader (or just its note) moves the note while
+ * the tip stays on what it points at, and the leg is redrawn as it goes;
+ * dragging the line's first point (or the tip handle, setLeaderTip)
  * re-points it; a copy (Alt-drag, Ctrl D, Array) anchors its tip to what is
- * where it lands; editing the text refits the shoulder and frame.
+ * where it lands; editing the text refits the shoulder and frame. A
+ * callout's frame keeps its fill (white, say, to read over a photo).
  */
 import { CaptureUpdateAction, convertToExcalidrawElements, FONT_FAMILY, newElementWith } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
@@ -73,6 +75,7 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
       width: g.frame.w,
       height: g.frame.h,
       backgroundColor: "transparent",
+      fillStyle: "solid",
       ...common("frame"),
     });
   const els = sized(convertToExcalidrawElements(skeletons, { regenerateIds: true }) as any[]);
@@ -85,7 +88,10 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
     if (!prev) return fresh;
     if (fresh === t) return newElementWith(prev, { x: t.x, y: t.y, textAlign: t.textAlign, verticalAlign: t.verticalAlign, angle: t.angle, customData: t.customData }) as ExcalidrawElement;
     const { id, groupIds, seed, index, frameId, boundElements, opacity, link, version } = prev;
-    return newElementWith({ ...fresh, id, groupIds, seed, index, frameId, boundElements, opacity, link, version } as any, {}) as ExcalidrawElement;
+    // The frame keeps the fill it was given; the arrowhead is always filled with the stroke.
+    // A new version (force), so history and the renderer see the change.
+    const fill = fresh.customData.ymdrawPart === "frame" ? { backgroundColor: prev.backgroundColor, fillStyle: prev.backgroundColor === "transparent" ? "solid" : prev.fillStyle } : {};
+    return newElementWith({ ...fresh, ...fill, id, groupIds, seed, index, frameId, boundElements, opacity, link, version } as any, {}, true) as ExcalidrawElement;
   });
 }
 
@@ -136,6 +142,62 @@ export function anchorAt(p: Point, index: NodeIndex | null, all: readonly SnapEl
  * with a part in 'holding' (being dragged) wait until they are let go; one
  * whose text was deleted goes. Returns how many changed.
  */
+/**
+ * The tip of the one leader the selection is (all of its selected elements in
+ * one leader's group), for its tip handle; else null.
+ */
+export function selectedLeaderTip(all: readonly ExcalidrawElement[], selected: Readonly<Record<string, boolean>>): { gid: string; tip: Point } | null {
+  let gid: string | null = null;
+  for (const el of all) {
+    if (el.isDeleted || !selected[el.id]) continue;
+    const g = leaderOf(el as any) ? el.groupIds[0] : null;
+    if (!g || (gid && g !== gid)) return null;
+    gid = g;
+  }
+  if (!gid) return null;
+  const g = leaderGroups(all).get(gid);
+  return g ? { gid, tip: g.data.tip } : null;
+}
+
+/** Where a leader's tip is now: on what it points at (else where it was). */
+function tipOf(d: LeaderData, index: NodeIndex | null, byId: Map<string, SnapElement>): Point {
+  const p = resolveAnchor(d.anchor, (id) => byId.get(id));
+  return p ? (index ? index.canonical(p) : p) : d.tip;
+}
+
+/**
+ * A leader whose note is being dragged: where its elbow goes (moved as the
+ * text has moved since it was built). Null when its text hasn't moved, was
+ * resized (edited), or the leader is new (a copy being made).
+ */
+function liveNote(gid: string, g: Group, seen?: Set<string>): { elbow: Point } | null {
+  const d = g.data, b = d.built, text = g.parts.get("text") as any;
+  if (!b || !text || !seen?.has(gid)) return null;
+  if (Math.abs(text.width - b.text.w) > EPS || Math.abs(text.height - b.text.h) > EPS) return null;
+  const by = { x: text.x - b.text.x, y: text.y - b.text.y };
+  if (Math.hypot(by.x, by.y) <= EPS) return null;
+  return { elbow: { x: d.elbow.x + by.x, y: d.elbow.y + by.y } };
+}
+
+/**
+ * Re-points a leader (its tip handle dragged): the tip goes to 'tip', on
+ * 'anchor'. While dragging, EVENTUALLY (part of the next undo step); on
+ * letting go, IMMEDIATELY.
+ */
+export function setLeaderTip(api: ExcalidrawImperativeAPI, gid: string, tip: Point, anchor: Anchor, capture: any = CaptureUpdateAction.NEVER): boolean {
+  const all = api.getSceneElementsIncludingDeleted();
+  const g = leaderGroups(all).get(gid);
+  if (!g) return false;
+  const els = buildLeader({ ...g.data, tip, anchor }, g.parts);
+  const kept = new Set(els.map((e) => e.id));
+  const gone = new Set([...g.parts.values()].filter((el) => !kept.has(el.id)).map((el) => el.id));
+  const byId = new Map(els.map((e) => [e.id, e]));
+  const elements = all.map((el) => (gone.has(el.id) ? newElementWith(el, { isDeleted: true }) : byId.get(el.id) ?? el));
+  for (const el of els) if (!all.some((e) => e.id === el.id)) elements.push(el);
+  api.updateScene({ elements: ordered(elements), captureUpdate: capture });
+  return true;
+}
+
 export function followLeaders(
   api: ExcalidrawImperativeAPI,
   index: NodeIndex | null,
@@ -151,7 +213,19 @@ export function followLeaders(
   const replaced = new Map<string, ExcalidrawElement>();
   const removed = new Set<string>();
   for (const [gid, g] of leaderGroups(all)) {
-    if ([...g.parts.values()].some((el) => holding.has(el.id))) continue;
+    if ([...g.parts.values()].some((el) => holding.has(el.id))) {
+      // Being dragged. Its note moving (the whole leader, or the note alone): the
+      // tip stays on what it points at and the leg is redrawn as it goes. Anything
+      // else (its tip dragged, a copy being made) waits until it is let go.
+      const live = liveNote(gid, g, seen);
+      if (live) {
+        const els = buildLeader({ ...g.data, elbow: live.elbow, tip: tipOf(g.data, index, byId) }, g.parts);
+        const kept = new Set(els.map((e) => e.id));
+        for (const el of g.parts.values()) if (!kept.has(el.id)) removed.add(el.id);
+        for (const el of els) replaced.set(el.id, el);
+      }
+      continue;
+    }
     // One not seen before that has moved bodily is a copy; one seen before was dragged.
     const copy = seen ? !seen.has(gid) : true;
     seen?.add(gid);
@@ -186,12 +260,17 @@ export function followLeaders(
       if (p) tip = index ? index.canonical(p) : p; // its element gone: the tip stays put
     }
     const b = d.built;
+    const linePts = line ? linePoints(line as any) : [];
     const stale =
       !b ||
+      linePts.length !== b.line.length ||
+      linePts.some((p, i) => Math.hypot(p.x - b.line[i].x, p.y - b.line[i].y) > EPS) ||
       d.reanchor ||
       !line ||
       (!g.parts.get("arrow") && Math.hypot(tip.x - elbow.x, tip.y - elbow.y) > LEADER.arrowLength * 1.5) ||
       (d.frame !== "none" && !frame) ||
+      // A fill picked for the whole leader is the frame's: the arrowhead stays the stroke's colour.
+      (g.parts.get("arrow") && (g.parts.get("arrow") as any).backgroundColor !== (line as any)?.strokeColor) ||
       Math.abs(b.text.w - box.w) > EPS ||
       Math.abs(b.text.h - box.h) > EPS ||
       Math.abs(b.text.x - box.x) > EPS ||
