@@ -1,10 +1,11 @@
 /**
  * Single-key commands, AutoCAD style: L line, C circle, T trim, M move…
  *
- * Excalidraw's own tool letters stay where they agree (L, R, O, E, V, H, P);
+ * Excalidraw's own tool letters stay where they agree (L, R, O, E, V, H);
  * those it used for things drafting rarely needs are rebound in the fork
  * (setToolLetterKeys): Text moves to W, Diamond and Arrow keep only their
- * digits (3 and 5), and Q (tool lock) becomes the leader.
+ * digits (3 and 5), Q (tool lock) becomes the leader, and P pans (the Hand
+ * tool, with H) while the pen keeps X.
  */
 import { setHostShortcuts, setToolLetterKeys } from "@excalidraw/excalidraw";
 
@@ -44,6 +45,8 @@ const COMMANDS: Row[] = [
   { label: "Move, rotate, mirror, align (Transform)", keys: ["M"] },
   { label: "Array", keys: ["A"] },
   { label: "Eraser", keys: ["E"] },
+  { label: "Pan (the Hand tool)", keys: ["P", "H"] },
+  { label: "Pen (freehand)", keys: ["X"] },
   { label: "Snaps on or off", keys: ["F3"] },
 ];
 
@@ -59,7 +62,7 @@ const MODIFIERS: Row[] = [
 
 /** Tell the editor (once, before it mounts). */
 export function installShortcuts() {
-  setToolLetterKeys({ text: "w", diamond: null, arrow: null }, null);
+  setToolLetterKeys({ text: "w", diamond: null, arrow: null, hand: ["p", "h"], freedraw: "x" }, null);
   setHostShortcuts({
     caption: "Drafting",
     islands: [
