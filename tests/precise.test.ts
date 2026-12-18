@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignSnap, moveSnap, ortho, ownBase, ownPoints, shapeFromSize } from "../src/precise";
+import { alignSnap, handleAt, moveSnap, ortho, ownBase, ownPoints, resizeSnap, shapeFromSize } from "../src/precise";
 import { sceneLength, type DrawingScale } from "../src/scale";
 import { SNAP_KINDS } from "../src/snap";
 
@@ -108,5 +108,41 @@ describe("moving by hand: own points snap to the rest", () => {
   it("grabbed at one of its own points, that point is the base", () => {
     const B = box("B", 300, 200);
     expect(ownBase({ x: 302, y: 201 }, [fixed, B], new Set(["B"]), 1)).toEqual({ x: 300, y: 200 });
+  });
+});
+
+describe("resizeSnap: a dragged edge or corner snaps to the other geometry", () => {
+  const base = { angle: 0, isDeleted: false, groupIds: [], customData: undefined } as any;
+  const rect = (id: string, x: number, y: number, w: number, h: number) => ({ ...base, id, type: "rectangle", x, y, width: w, height: h });
+  const box = { minX: 100, minY: 0, maxX: 200, maxY: 100 };
+  const q = { zoom: 1, kinds: new Set(["end", "mid", "cen", "quad", "int"] as const) as any };
+
+  it("finds the handle from where the drag started", () => {
+    expect(handleAt({ x: 150, y: 108 }, box, 1)).toBe("s");
+    expect(handleAt({ x: 207, y: 106 }, box, 1)).toBe("se");
+    expect(handleAt({ x: 93, y: 50 }, box, 1)).toBe("w");
+    expect(handleAt({ x: 150, y: 50 }, box, 1)).toBeNull();
+    expect(handleAt({ x: 400, y: 50 }, box, 1)).toBeNull();
+  });
+
+  it("the bottom edge onto the neighbour's bottom corner: the same height", () => {
+    // The neighbour, left of it and sharing its side, already made 160 tall.
+    const els = [rect("a", 0, 0, 100, 160), rect("b", 100, 0, 100, 100)];
+    // Dragged from the bottom handle at (150, 108) to near y 163.
+    const m = resizeSnap({ x: 150, y: 108 }, { x: 152, y: 163 }, box, "s", els, new Set(["b"]), q);
+    expect(m?.target.point).toEqual({ x: 100, y: 160 });
+    // The edge moves by 60: the pointer goes to 108 + 60; x stays where it is.
+    expect(m?.pointer).toEqual({ x: 152, y: 168 });
+  });
+
+  it("a corner snaps in both directions", () => {
+    const els = [rect("a", 260, 150, 40, 40), rect("b", 100, 0, 100, 100)];
+    const m = resizeSnap({ x: 200, y: 100 }, { x: 255, y: 146 }, box, "se", els, new Set(["b"]), q);
+    expect(m?.pointer).toEqual({ x: 260, y: 150 });
+  });
+
+  it("nothing near: no snap", () => {
+    const els = [rect("a", 0, 0, 100, 400), rect("b", 100, 0, 100, 100)];
+    expect(resizeSnap({ x: 150, y: 108 }, { x: 150, y: 300 }, box, "s", els, new Set(["b"]), q)).toBeNull();
   });
 });

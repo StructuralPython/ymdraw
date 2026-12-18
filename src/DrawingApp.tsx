@@ -27,7 +27,7 @@ import { readDrawing, writeDrawing, type Drawing } from "./svgFile";
 import { setLineDashResolver } from "@excalidraw/element";
 import { ROUNDNESS, setDirectionalBoxSelection, setDragCopyKey, setStrokeWidthPresets } from "@excalidraw/common";
 import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
-import { alignSnap, moveSnap, ortho, ownBase, ownPoints, shapeFromSize, SIZE_FIELDS, type Shape, type SizeTool } from "./precise";
+import { alignSnap, moveSnap, ortho, ownBase, ownPoints, resizeSnap, shapeFromSize, SIZE_FIELDS, type Handle, type Shape, type SizeTool } from "./precise";
 import { sized } from "./sized";
 import { COMMAND_KEYS, installShortcuts, KEY_OF, withKey, type Command } from "./shortcuts";
 import { mmOf, parseWeight, PENS, pxOf, reweigh, takesWeight, WEIGHT_KEYS, weightsPx, type WeightKey, type Weights } from "./lineweights";
@@ -244,6 +244,17 @@ function Editor({ name, drawing, onOpen, hostPage }: {
         const st = api.current.getAppState() as any;
         const moving = new Set(Object.keys(st.selectedElementIds).filter((id) => st.selectedElementIds[id]));
         if (!moving.size) return null;
+        // Resizing by a handle: the dragged edge or corner snaps (precise.ts resizeSnap).
+        if (ctx.transformHandle) {
+          if (ctx.transformHandle === "rotation" || altHeld.current || !live.current.snapOn) return null;
+          const before = (moveScene.current as any[]).filter((e) => moving.has(e.id));
+          // Rotated shapes resize along their own axes: not snapped.
+          const box = before.length && before.every((e) => !e.angle) ? extentsOf(before as any) : null;
+          if (!box) return null;
+          const r = resizeSnap(moveOrigin.current, point, box, ctx.transformHandle as Handle, elementsNow() as any, moving, { zoom: ctx.zoom, kinds: live.current.kinds });
+          stores.snap.set(r?.target ?? null);
+          return r?.pointer ?? null;
+        }
         // The base, on the first drag event: nothing has moved yet, and a Ctrl-drag
         // hasn't yet swapped the selection for the copies (new ids, not in the snapshot).
         if (moveBase.current === undefined) {
