@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moveSnap, ortho, shapeFromSize } from "../src/precise";
+import { alignSnap, moveSnap, ortho, ownBase, ownPoints, shapeFromSize } from "../src/precise";
 import { sceneLength, type DrawingScale } from "../src/scale";
 import { SNAP_KINDS } from "../src/snap";
 
@@ -67,5 +67,46 @@ describe("sizes typed", () => {
     expect(shapeFromSize("circle", at, { diameter: "0" }, m50)).toMatch(/can't be zero/);
     expect(shapeFromSize("rectangle", at, { width: "3", height: "0" }, m50)).toMatch(/Height can't be zero/);
     expect(shapeFromSize("line", at, { length: "3", angle: "north" }, m50)).toMatch(/Angle/);
+  });
+});
+
+describe("moving by hand: own points snap to the rest", () => {
+  const base = { angle: 0, isDeleted: false } as any;
+  const box = (id: string, x: number, y: number, w = 100, h = 60) => ({ ...base, id, type: "rectangle", x, y, width: w, height: h });
+  const fixed = box("A", 0, 0);
+  const grab = { x: 330, y: 230 }; // B's middle: not one of its points
+
+  it("a corner snaps onto the other rectangle's corner", () => {
+    const B = box("B", 300, 200);
+    const own = ownPoints([fixed, B], new Set(["B"]));
+    expect(ownBase(grab, [fixed, B], new Set(["B"]), 1)).toBeNull();
+    // Moved so B's top-left lands 5 px off A's bottom-right (100, 60).
+    const pointer = { x: grab.x + (105 - 300), y: grab.y + (63 - 200) };
+    const m = alignSnap(grab, pointer, own, [fixed, B], new Set(["B"]), { zoom: 1, kinds: ALL_KINDS })!;
+    expect(m.target.point).toEqual({ x: 100, y: 60 });
+    expect(m.own).toEqual({ x: 300, y: 200 });
+    expect(m.pointer).toEqual({ x: grab.x - 200, y: grab.y - 140 });
+  });
+
+  it("a corner snaps onto the other's centre", () => {
+    const B = box("B", 300, 200, 40, 40);
+    const own = ownPoints([fixed, B], new Set(["B"]));
+    const pointer = { x: grab.x + (52 - 300), y: grab.y + (27 - 200) }; // top-left near A's centre (50, 30)
+    const m = alignSnap(grab, pointer, own, [fixed, B], new Set(["B"]), { zoom: 1, kinds: ALL_KINDS })!;
+    expect(m.target.kind).toBe("cen");
+    expect(m.pointer).toEqual({ x: grab.x - 250, y: grab.y - 170 });
+  });
+
+  it("nothing near: no snap; and only the snaps turned on", () => {
+    const B = box("B", 300, 200);
+    const own = ownPoints([fixed, B], new Set(["B"]));
+    expect(alignSnap(grab, { x: grab.x + 10, y: grab.y }, own, [fixed, B], new Set(["B"]), { zoom: 1, kinds: ALL_KINDS })).toBeNull();
+    const pointer = { x: grab.x + (105 - 300), y: grab.y + (63 - 200) };
+    expect(alignSnap(grab, pointer, own, [fixed, B], new Set(["B"]), { zoom: 1, kinds: new Set(["nea" as const]) })).toBeNull();
+  });
+
+  it("grabbed at one of its own points, that point is the base", () => {
+    const B = box("B", 300, 200);
+    expect(ownBase({ x: 302, y: 201 }, [fixed, B], new Set(["B"]), 1)).toEqual({ x: 300, y: 200 });
   });
 });
