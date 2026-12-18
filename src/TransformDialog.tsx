@@ -20,6 +20,8 @@ export function TransformDialog({
   onPreview,
   onApply,
   onPick,
+  picking,
+  onEndPick,
   onCancel,
 }: {
   scale: DrawingScale;
@@ -31,6 +33,10 @@ export function TransformDialog({
   onApply: (op: Op, copy: boolean) => void;
   /** Pick on the drawing: a point (snapped), or elements (for Align). */
   onPick: (what: "point" | "elements", then: (t: Target) => void) => void;
+  /** What the drawing is waiting for a click on, while a pick is on (null otherwise). */
+  picking: "point" | "elements" | null;
+  /** Stop picking (Esc), keeping the dialog open. */
+  onEndPick: () => void;
   onCancel: () => void;
 }) {
   const [tab, setTab] = useState<Tab>("move");
@@ -43,6 +49,9 @@ export function TransformDialog({
   const [inner, setInner] = useState(false);
   const [hover, setHover] = useState<Op | null>(null);
   const [copy, setCopy] = useState(false);
+  /** Which button started the pick that is on: the pivot point, or Align's target. */
+  const [waitingFor, setWaitingFor] = useState<"about" | "elements" | "point" | null>(null);
+  const waiting = picking ? waitingFor : null;
   const center = { x: (selfExtents.minX + selfExtents.maxX) / 2, y: (selfExtents.minY + selfExtents.maxY) / 2 };
   const len = (t: string) => {
     if (!t.trim()) return 0;
@@ -74,7 +83,15 @@ export function TransformDialog({
     return { kind: "shift", dx: d.x, dy: d.y };
   };
 
-  const pickPoint = () => onPick("point", (t) => t.kind === "point" && setAbout(t.point));
+  const pickPoint = () => {
+    setWaitingFor("about");
+    onPick("point", (t) => t.kind === "point" && setAbout(t.point));
+  };
+  const pickTarget = (what: "point" | "elements") => {
+    setWaitingFor(what);
+    onPick(what, setTarget);
+  };
+  const CLICK = "Click on the drawing… (Esc)";
   const sideButton = (on: Side | "center", label: string, title: string) => (
     <button
       type="button"
@@ -95,12 +112,15 @@ export function TransformDialog({
     <fieldset className="ymd-axis">
       <legend>{verb}</legend>
       <label>
-        <input type="radio" checked={!about} onChange={() => setAbout(null)} /> the centre of the selection
+        <input type="radio" checked={!about && waiting !== "about"} onChange={() => {
+            if (waiting === "about") onEndPick();
+            setAbout(null);
+          }} /> the centre of the selection
       </label>
       <label>
-        <input type="radio" checked={Boolean(about)} onChange={pickPoint} /> a point{" "}
-        <button type="button" className="ymd-pick" onClick={pickPoint}>
-          {about ? "Picked ✓ (pick again)" : "Pick…"}
+        <input type="radio" checked={Boolean(about) || waiting === "about"} onChange={pickPoint} /> a point{" "}
+        <button type="button" className={waiting === "about" ? "ymd-pick waiting" : "ymd-pick"} aria-pressed={waiting === "about"} onClick={pickPoint}>
+          {waiting === "about" ? CLICK : about ? "Picked ✓ (pick again)" : "Pick…"}
         </button>
       </label>
     </fieldset>
@@ -116,7 +136,12 @@ export function TransformDialog({
           e.preventDefault();
           if (op && tab !== "align") onApply(op, copy);
         }}
-        onKeyDown={(e) => e.key === "Escape" && onCancel()}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          // Esc while a pick is on stops the pick; the dialog stays.
+          if (picking) onEndPick();
+          else onCancel();
+        }}
       >
         <h2>Transform</h2>
         <p className="ymd-hint">{count === 1 ? "The selected element" : `${count} selected elements`}, as sectionproperties moves geometry. y is up; angles turn counter-clockwise.</p>
@@ -177,11 +202,11 @@ export function TransformDialog({
           <>
             <div className="ymd-quick">
               <span>To</span>
-              <button type="button" className="ymd-pick" onClick={() => onPick("elements", setTarget)}>
-                {target?.kind === "elements" ? `${target.count} element${target.count === 1 ? "" : "s"} ✓` : "Pick elements…"}
+              <button type="button" className={waiting === "elements" ? "ymd-pick waiting" : "ymd-pick"} aria-pressed={waiting === "elements"} onClick={() => pickTarget("elements")}>
+                {waiting === "elements" ? CLICK : target?.kind === "elements" ? `${target.count} element${target.count === 1 ? "" : "s"} ✓` : "Pick elements…"}
               </button>
-              <button type="button" className="ymd-pick" onClick={() => onPick("point", setTarget)}>
-                {target?.kind === "point" ? "a point ✓" : "Pick a point…"}
+              <button type="button" className={waiting === "point" ? "ymd-pick waiting" : "ymd-pick"} aria-pressed={waiting === "point"} onClick={() => pickTarget("point")}>
+                {waiting === "point" ? CLICK : target?.kind === "point" ? "a point ✓" : "Pick a point…"}
               </button>
             </div>
             <p className="ymd-hint">Against a side of it (align_to), or centroid to centroid (align_center). Hover to see where.</p>

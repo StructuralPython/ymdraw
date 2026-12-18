@@ -202,3 +202,22 @@ export function transformElement(el: El, op: Op): Record<string, unknown> {
   const c2 = apply(op, c);
   return { x: el.x + c2.x - c.x, y: el.y + c2.y - c.y, angle: norm(-el.angle) };
 }
+
+/**
+ * Where a rotation or mirror turns: a cross at its point, and for a mirror the
+ * line it mirrors across (in scene units, sized for the zoom).
+ */
+export function pivotMarks(op: Op, zoom: number): Point[][] {
+  if (op.kind !== "rotate" && op.kind !== "mirror") return [];
+  const { x, y } = op.about;
+  const r = 8 / zoom;
+  const marks = [
+    [{ x: x - r, y }, { x: x + r, y }],
+    [{ x, y: y - r }, { x, y: y + r }],
+  ];
+  if (op.kind === "mirror") {
+    const l = 4000 / zoom;
+    marks.push(op.axis === "y" ? [{ x, y: y - l }, { x, y: y + l }] : [{ x: x - l, y }, { x: x + l, y }]);
+  }
+  return marks;
+}

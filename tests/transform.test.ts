@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignOffset, apply, centerOffset, centroidOf, extentsOf, outlineOf, transformElement, worldToScene } from "../src/transform";
+import { alignOffset, apply, centerOffset, centroidOf, extentsOf, outlineOf, transformElement, pivotMarks, worldToScene } from "../src/transform";
 
 const base = { angle: 0, isDeleted: false } as any;
 const rect = (id: string, x: number, y: number, w: number, h: number) => ({ ...base, id, type: "rectangle", x, y, width: w, height: h });
@@ -53,5 +53,20 @@ describe("transforms (sectionproperties' conventions, y up)", () => {
     const x = extentsOf([e])!;
     expect([x.minX, x.maxX, x.minY, x.maxY].map((v) => Math.round(v * 100) / 100)).toEqual([15, 25, -15, 25]);
     expect(outlineOf(e).closed).toBe(true);
+  });
+});
+
+describe("pivotMarks: where a rotation or mirror turns", () => {
+  it("a cross at the point, and for a mirror the line across", () => {
+    const m = pivotMarks({ kind: "mirror", axis: "y", about: { x: 10, y: 20 } }, 2);
+    expect(m).toHaveLength(3);
+    expect(m[0]).toEqual([{ x: 6, y: 20 }, { x: 14, y: 20 }]);
+    // Across the y axis (left ↔ right): a vertical line through the point.
+    expect(m[2].every((p) => p.x === 10)).toBe(true);
+    expect(pivotMarks({ kind: "mirror", axis: "x", about: { x: 10, y: 20 } }, 1)[2].every((p) => p.y === 20)).toBe(true);
+  });
+  it("a rotation has only the cross; a shift none", () => {
+    expect(pivotMarks({ kind: "rotate", angle: 1, about: { x: 0, y: 0 } }, 1)).toHaveLength(2);
+    expect(pivotMarks({ kind: "shift", dx: 1, dy: 2 }, 1)).toEqual([]);
   });
 });
