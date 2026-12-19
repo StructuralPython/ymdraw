@@ -70,7 +70,7 @@ export async function writeDrawing(
   const elements = api.getSceneElements().filter((e) => !e.isDeleted);
   const svg = await exportScene({
     type: "svg",
-    // Images svglib can't draw (WebP, GIF, ...) as PNG, so they print (printable.ts).
+    // Images svglib can't draw (WebP, GIF, ...) as JPEG when opaque, else PNG, so they print (printable.ts).
     data: { elements: api.getSceneElements(), appState: api.getAppState() as any, files: await printableFiles(api.getFiles()) },
     config: { canvasBackgroundColor: false, padding: PADDING, embedScene: true },
   });
