@@ -59,7 +59,9 @@ describe("markup for ymprint's PDF of annotations", () => {
       [
         seg("e0", "ext0", 100, 100, 0, -40),
         seg("e1", "ext1", 300, 100, 0, -40),
-        seg("ln", "line", 100, 70, 200, 0),
+        // The line either side of the value.
+        seg("ln", "line", 100, 70, 80, 0),
+        seg("ln1", "line1", 220, 70, 80, 0),
         // Ticks: two points each.
         seg("a0", "arrow0", 96, 74, 8, -8),
         // An arrowhead (barb, tip, barb), as a drawing from before 0.7 has.
