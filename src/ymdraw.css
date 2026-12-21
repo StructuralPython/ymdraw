@@ -142,3 +142,27 @@
 .ymd-props-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #c9ced4; border-radius: 6px; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical; }
 .ymd-props-input:disabled { background: #f4f5f7; }
 .ymd-props-body .ymd-hint { margin: 2px 0 0; font-size: 11.5px; color: #5d6470; }
+
+/* Drawing over a PDF page (underlay) */
+.ymd-sheet-veil { fill: rgba(95, 100, 108, 0.28); }
+.ymd-sheet-view { fill: none; stroke: #2f7fd8; stroke-width: 1.25; }
+.ymd-page-handle.fixed { cursor: default; }
+.ymd-underlay-dialog { width: min(640px, 94vw); max-height: 86vh; grid-template-rows: auto auto auto 1fr auto auto; }
+.ymd-pdf-list { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow: auto; border: 1px solid #e4e2ea; border-radius: 8px; }
+.ymd-pdf-list li + li { border-top: 1px solid #efedf3; }
+.ymd-pdf-list li.ymd-hint { padding: 10px; }
+.ymd-pdf-list button { width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.ymd-pdf-list button:hover, .ymd-pdf-list button:focus-visible { background: #f1f0ff; }
+.ymd-sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; max-height: 56vh; overflow: auto; padding: 2px; }
+.ymd-sheet-grid button { display: grid; gap: 4px; padding: 6px; border: 1px solid #e4e2ea; border-radius: 8px; background: #fff; font: inherit; font-size: 12.5px; cursor: pointer; text-align: left; }
+.ymd-sheet-grid button:hover, .ymd-sheet-grid button:focus-visible { border-color: #6965db; }
+.ymd-sheet-grid img { width: 100%; aspect-ratio: 1.4; object-fit: contain; background: #f6f6f8; border-radius: 4px; }
+.ymd-sheet-grid small { display: block; color: #6b7280; }
+.ymd-sheet-blank { display: block; aspect-ratio: 1.4; background: #f6f6f8; border-radius: 4px; }
+.ymd-error { margin: 0; color: #a12d2d; font-size: 13px; }
+.ymd-view-picker { position: absolute; inset: 0; z-index: 15; cursor: crosshair; touch-action: none; }
+.ymd-view-banner { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 7px 12px; border-radius: 8px; background: #1f2329; color: #f2f3f5; font: 13px/1.35 Inter, system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+.ymd-view-banner .ymd-kbd { margin: 0 3px; background: #343a43; border-color: #4a515b; color: #fff; }
+.ymd-view-box { position: absolute; border: 1.5px solid #2f7fd8; background: rgba(47, 127, 216, 0.1); pointer-events: none; }
+.ymd-sheet-status { position: absolute; z-index: 3; right: 16px; bottom: 16px; max-width: 440px; padding: 6px 10px; border-radius: 6px; background: #fff; border: 1px solid #d6d3dc; color: #3d434c; font: 12px/1.35 Inter, system-ui, sans-serif; }
+.ymd-sheet-status.error { background: #fdecec; border-color: #eab4b4; color: #8a2020; }

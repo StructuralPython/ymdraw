@@ -10,6 +10,7 @@ import { inlineImages, printableFiles } from "./printable";
 import { EXCALIDRAW_WEIGHTS, ISO_WEIGHTS, WEIGHTS_ATTRIBUTE, weightsAttribute, weightsFromAttribute, type Weights } from "./lineweights";
 import { atAttribute, atFromAttribute, clipFor, PAGE_AT_ATTRIBUTE, PAGE_ATTRIBUTE, pageAttribute, pageFromAttribute, pageRects, type Page, type Point } from "./page";
 import { DEFAULT_SCALE, MM_PER_PX, scaleAttributes, scaleFromAttributes, type DrawingScale } from "./scale";
+import { UNDERLAY_ATTRIBUTE, UNDERLAY_IMAGE_ATTRIBUTE, underlayAttribute, underlayFromAttribute, type Underlay } from "./underlay";
 
 /** A drafting look for new elements: no hand-drawn wobble, sharp corners, thin lines, Liberation Sans. */
 export const DRAFTING_STATE = {
@@ -33,10 +34,13 @@ export interface Drawing {
   /** The page it was last saved for, and where the page sat (null: not yet placed). */
   page: Page | null;
   pageAt: Point | null;
+  /** The PDF page under the drawing (underlay.ts), and the picture of its view saved with it last time. */
+  underlay: Underlay | null;
+  underlayPicture: string | null;
 }
 
 export async function readDrawing(svg: string | null): Promise<Drawing> {
-  if (!svg?.trim()) return { initialData: { elements: [], appState: { ...DRAFTING_STATE } as any }, scale: DEFAULT_SCALE, scaled: false, weights: ISO_WEIGHTS, page: null, pageAt: null };
+  if (!svg?.trim()) return { initialData: { elements: [], appState: { ...DRAFTING_STATE } as any }, scale: DEFAULT_SCALE, scaled: false, weights: ISO_WEIGHTS, page: null, pageAt: null, underlay: null, underlayPicture: null };
   const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
   const found = scaleFromAttributes((n) => root.getAttribute(n));
   const scene = await loadFromBlob(new Blob([svg], { type: "image/svg+xml" }), null, null);
@@ -48,6 +52,8 @@ export async function readDrawing(svg: string | null): Promise<Drawing> {
     weights: weightsFromAttribute(root.getAttribute(WEIGHTS_ATTRIBUTE)) ?? EXCALIDRAW_WEIGHTS,
     page: pageFromAttribute(root.getAttribute(PAGE_ATTRIBUTE)),
     pageAt: atFromAttribute(root.getAttribute(PAGE_AT_ATTRIBUTE)),
+    underlay: underlayFromAttribute(root.getAttribute(UNDERLAY_ATTRIBUTE)),
+    underlayPicture: root.querySelector(`[${UNDERLAY_IMAGE_ATTRIBUTE}]`)?.getAttribute("href") ?? null,
   };
 }
 
@@ -59,6 +65,9 @@ const CLIP_ID = "ymdraw-content-box";
 /**
  * The drawing as SVG text: width and height in mm, the scene embedded, the scale
  * as attributes. With a page: never bigger than its content box (see page.ts).
+ * Over a PDF page (an underlay): always just the view (the content box), with a
+ * picture of the sheet's view behind the drawing for viewers (YmStudio's card);
+ * ymprint leaves the picture out and prints the PDF page itself.
  */
 export async function writeDrawing(
   api: ExcalidrawImperativeAPI,
@@ -66,6 +75,7 @@ export async function writeDrawing(
   weights: Weights,
   page: { page: Page; at: Point } | null = null,
   dashedAs = "hidden",
+  underlay: { spec: Underlay; picture: string | null } | null = null,
 ): Promise<string> {
   const elements = api.getSceneElements().filter((e) => !e.isDeleted);
   const svg = await exportScene({
@@ -88,10 +98,25 @@ export async function writeDrawing(
   if (page) {
     svg.setAttribute(PAGE_ATTRIBUTE, pageAttribute(page.page));
     svg.setAttribute(PAGE_AT_ATTRIBUTE, atAttribute(page.at));
-    if (elements.length) {
+    const box = pageRects(page.page, page.at).content;
+    if (underlay) {
+      // The picture's origin in the scene: the elements' bounds, less the padding (or, empty, anywhere).
+      const [minX, minY] = elements.length ? getCommonBounds(elements as any) : [box.x, box.y];
+      const view = { x: box.x - minX + PADDING, y: box.y - minY + PADDING, w: box.w, h: box.h };
+      clipTo(svg, view);
+      svg.setAttribute(UNDERLAY_ATTRIBUTE, underlayAttribute(underlay.spec));
+      if (underlay.picture) {
+        const img = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "image");
+        for (const [k, v] of Object.entries({ x: view.x, y: view.y, width: view.w, height: view.h })) img.setAttribute(k, String(v));
+        img.setAttribute("preserveAspectRatio", "none");
+        img.setAttribute("href", underlay.picture);
+        img.setAttribute(UNDERLAY_IMAGE_ATTRIBUTE, "1");
+        const g = svg.querySelector(`g[clip-path="url(#${CLIP_ID})"]`)!;
+        g.insertBefore(img, g.firstChild);
+      }
+    } else if (elements.length) {
       // The picture's origin in the scene: the elements' bounds, less the padding.
       const [minX, minY] = getCommonBounds(elements as any);
-      const box = pageRects(page.page, page.at).content;
       const clip = clipFor({ x: 0, y: 0, w, h }, { x: box.x - minX + PADDING, y: box.y - minY + PADDING, w: box.w, h: box.h });
       if (clip) clipTo(svg, clip);
     }

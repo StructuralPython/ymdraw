@@ -35,6 +35,15 @@ import { mmOf, parseWeight, PENS, pxOf, reweigh, takesWeight, WEIGHT_KEYS, weigh
 import { dashPx, LINETYPES, linetypeOf, resolveDash, takesLinetype, withLinetype } from "./linetypes";
 import { propertiesText, withProperties } from "./properties";
 import { isGeometry } from "./geometryExport";
+import { atForView, noteForView, PX_PER_PT, sheetOrigin, SheetSnaps, underlayPage, type Underlay, type UnderlayData } from "./underlay";
+import { pictureOf, UnderlayDialog, ViewPicker } from "./UnderlayUI";
+import { request } from "./host";
+import { setExtraSnaps } from "./snap";
+
+const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.01);
+const fileName = (path: string) => path.replace(/^.*[\\/]/, "");
+/** A length in points as inches on the sheet: 9.4 in. */
+const inchesText = (pt: number) => `${Math.round((pt / 72) * 10) / 10}`;
 import "./ymdraw.css";
 
 /** The linetype for new lines; Excalidraw's own "dashed" draws as this one (Hidden while new lines are continuous). */
@@ -67,6 +76,8 @@ export function DrawingApp() {
   const [doc, setDoc] = useState<{ name: string; drawing: Drawing; key: number } | null>(null);
   // The document's page, from YmStudio (it can change while the drawing is open).
   const [hostPage, setHostPage] = useState<PageBox | null>(null);
+  // What YmStudio can do for the drawing editor ("underlay": read PDFs for it).
+  const [features, setFeatures] = useState<string[]>([]);
   const open = useCallback(async (name: string, svg: string | null) => {
     const drawing = await readDrawing(svg);
     // Excalidraw's three width buttons are the drawing's presets: set before it renders.
@@ -81,6 +92,7 @@ export function DrawingApp() {
     const stop = onHostMessage((m) => {
       if (m.type === "ymdraw:open") {
         setHostPage(m.page);
+        setFeatures(m.features);
         void open(m.name, m.svg);
       } else setHostPage(m.page);
     });
@@ -88,7 +100,7 @@ export function DrawingApp() {
     return stop;
   }, [open]);
   if (!doc) return <div className="ymd-loading">Opening the drawing…</div>;
-  return <Editor key={doc.key} name={doc.name} drawing={doc.drawing} onOpen={open} hostPage={hostPage} />;
+  return <Editor key={doc.key} name={doc.name} drawing={doc.drawing} onOpen={open} hostPage={hostPage} canUnderlay={features.includes("underlay")} />;
 }
 
 type Exclude = { elementId: string; indices: readonly number[] | null };
@@ -105,17 +117,36 @@ function firstPageAt(elements: readonly any[] | undefined, page: Page) {
   return { x: 250 - r.page.x, y: 110 - r.page.y };
 }
 
-function Editor({ name, drawing, onOpen, hostPage }: {
+function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
   name: string;
   drawing: Drawing;
   onOpen: (name: string, svg: string | null) => void;
   /** The document's page (in YmStudio): it overrides the one the file was saved for. */
   hostPage: PageBox | null;
+  /** YmStudio reads PDFs for the drawing editor: a PDF page can go under the drawing. */
+  canUnderlay: boolean;
 }) {
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
-  // The page: the document's in YmStudio; on its own, the one the file says, or A4.
+  // A PDF page under the drawing (underlay.ts): it is then the page, with the view as the content box.
+  const [underlay, setUnderlay] = useState<Underlay | null>(drawing.underlay);
+  const underlayRef = useRef(underlay);
+  underlayRef.current = underlay;
+  /** The page's image and lines, from YmStudio (null until they come, or when they can't). */
+  const [sheetData, setSheetData] = useState<UnderlayData | null>(null);
+  const sheetDataRef = useRef(sheetData);
+  sheetDataRef.current = sheetData;
+  /** A sharper image of the part of the sheet in view, when zoomed in past the whole image's detail. */
+  const [sheetTile, setSheetTile] = useState<{ url: string; box: [number, number, number, number]; dpi: number } | null>(null);
+  const [sheetStatus, setSheetStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [chooseUnderlay, setChooseUnderlay] = useState(false);
+  /** Choosing the view: "first" for a new underlay. */
+  const [pickingView, setPickingView] = useState<false | "first" | "again">(false);
+  const [sheetSnapOn, setSheetSnapOn] = useState(true);
+  /** The scale read from the view's title, offered in the scale dialog. */
+  const [scaleNote, setScaleNote] = useState<{ text: string; scale: DrawingScale } | null>(null);
+  // The page: the PDF sheet; else the document's in YmStudio; on its own, the one the file says, or A4.
   const [sheet, setSheet] = useState<Page>(drawing.page ?? DEFAULT_PAGE);
-  const page = hostPage ? pageFromPoints(hostPage) : sheet;
+  const page = underlay ? underlayPage(underlay) : hostPage ? pageFromPoints(hostPage) : sheet;
   const [pageAt, setPageAt] = useState(() => drawing.pageAt ?? firstPageAt(drawing.initialData.elements as any, page));
   const pageRef = useRef({ page, at: pageAt });
   pageRef.current = { page, at: pageAt };
@@ -334,7 +365,14 @@ function Editor({ name, drawing, onOpen, hostPage }: {
 
   const save = useCallback(async () => {
     if (!api.current) return;
-    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null, weightsRef.current, pageRef.current, dashedAs());
+    const u = underlayRef.current;
+    let picture: string | null = null;
+    if (u) {
+      const data = sheetDataRef.current;
+      // The sheet's view, for the card; without the PDF, the picture saved last time (if the view is the same).
+      picture = data ? await pictureOf(data, u.view) : drawing.underlay && same(drawing.underlay.view, u.view) ? drawing.underlayPicture : null;
+    }
+    const svg = await writeDrawing(api.current, scaled ? live.current.scale : null, weightsRef.current, pageRef.current, dashedAs(), u ? { spec: u, picture } : null);
     saved.current = hashElementsVersion(api.current.getSceneElementsIncludingDeleted());
     markDirty(false);
     if (hosted) send({ type: "ymdraw:save", name, svg });
@@ -834,20 +872,21 @@ function Editor({ name, drawing, onOpen, hostPage }: {
     setSheet(p);
     markDirty(true);
   };
-  /** Zoom and scroll to show the whole page (and the drawing, where it's off the page). */
-  const showPage = () => {
+  /** Zoom and scroll to show the whole page (and the drawing, where it's off the page); or only the content box (a sheet's view). */
+  const showPage = (what: "page" | "content" = "page") => {
     const a = api.current;
     if (!a) return;
     const st = a.getAppState();
-    let b = pageRects(pageRef.current.page, pageRef.current.at).page;
+    const rects = pageRects(pageRef.current.page, pageRef.current.at);
+    let b = what === "content" ? rects.content : rects.page;
     const live = a.getSceneElements();
-    if (live.length) {
+    if (live.length && what === "page") {
       const [x1, y1, x2, y2] = getCommonBounds(live);
       const x = Math.min(b.x, x1), y = Math.min(b.y, y1);
       b = { x, y, w: Math.max(b.x + b.w, x2) - x, h: Math.max(b.y + b.h, y2) - y };
     }
     const top = 100, side = 60;
-    const zoom = Math.max(0.1, Math.min(1, (st.width - 2 * side) / b.w, (st.height - top - side) / b.h));
+    const zoom = Math.max(0.05, Math.min(what === "content" ? 4 : 1, (st.width - 2 * side) / b.w, (st.height - top - side) / b.h));
     a.updateScene({
       appState: {
         zoom: { value: zoom },
@@ -857,6 +896,158 @@ function Editor({ name, drawing, onOpen, hostPage }: {
     });
   };
   const pageMenu = useRef<HTMLDetailsElement>(null);
+
+  // ---- A PDF page under the drawing (underlay.ts) ---------------------------------
+
+  /** Asks YmStudio for the page's image and its lines. */
+  const loadSheet = useCallback(async (u: Underlay) => {
+    setSheetStatus({ text: "Reading the PDF page…" });
+    try {
+      const data = await request<UnderlayData>("underlay", { pdf: u.pdf, page: u.page });
+      setSheetData(data);
+      setSheetTile(null);
+      // Another size than when it was chosen: the PDF was replaced (a reissue, say).
+      if (!same(data.size, u.size)) {
+        setSheetStatus({
+          text: `Page ${u.page} of ${fileName(u.pdf)} is now ${inchesText(data.size[0])} × ${inchesText(data.size[1])} in; it was ${inchesText(u.size[0])} × ${inchesText(u.size[1])} in when the drawing was made. Check that the drawing still lines up with it.`,
+          error: true,
+        });
+        setUnderlay((was) => (was ? { ...was, size: data.size } : was));
+      } else setSheetStatus(null);
+    } catch (e: any) {
+      setSheetData(null);
+      setSheetStatus({ text: `The PDF page isn't shown: ${e?.message ?? e}`, error: true });
+    }
+  }, []);
+  useEffect(() => {
+    if (!underlay) return;
+    if (canUnderlay) void loadSheet(underlay);
+    else setSheetStatus({ text: "This drawing is over a PDF page, which YmStudio shows and snaps to. Here, the drawing is shown without it.", error: true });
+  }, [underlay?.pdf, underlay?.page, canUnderlay]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A drawing opened over a sheet: its view in sight once the sheet comes (the sheet is far bigger than the screen).
+  const viewShownOnOpen = useRef(!drawing.underlay);
+  useEffect(() => {
+    if (viewShownOnOpen.current || !sheetData) return;
+    viewShownOnOpen.current = true;
+    requestAnimationFrame(() => showPage("content"));
+  }, [sheetData]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The sheet's lines, where the sheet is, for the snaps.
+  useEffect(() => {
+    if (!underlay || !sheetData || !sheetSnapOn) {
+      setExtraSnaps(null);
+      return;
+    }
+    setExtraSnaps(new SheetSnaps(sheetData, sheetOrigin(underlay, pageAt)));
+    return () => setExtraSnaps(null);
+  }, [sheetData, sheetSnapOn, underlay?.view, pageAt.x, pageAt.y]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Zoomed in past the whole image's detail: a sharper image of the part in view.
+  const tileRef = useRef(sheetTile);
+  tileRef.current = sheetTile;
+  useEffect(() => {
+    const u = underlayRef.current;
+    if (!u || !sheetData || !canUnderlay) return;
+    let timer = 0, seq = 0;
+    const check = () => {
+      const st = api.current?.getAppState();
+      if (!st) return;
+      const v = stores.view.get();
+      const o = sheetOrigin(u, pageRef.current.at);
+      const need = v.zoom * PX_PER_PT * (window.devicePixelRatio || 1); // screen pixels per point
+      if (need <= (sheetData.image.dpi / 72) * 1.3) {
+        if (tileRef.current) setSheetTile(null);
+        return;
+      }
+      const [W, H] = sheetData.size;
+      const x0 = (-v.scrollX - o.x) / PX_PER_PT, y0 = (-v.scrollY - o.y) / PX_PER_PT;
+      const w = st.width / v.zoom / PX_PER_PT, h = st.height / v.zoom / PX_PER_PT;
+      const seen = [Math.max(0, x0), Math.max(0, y0), Math.min(W, x0 + w), Math.min(H, y0 + h)];
+      if (seen[2] <= seen[0] || seen[3] <= seen[1]) return;
+      const t = tileRef.current;
+      if (t && t.box[0] <= seen[0] && t.box[1] <= seen[1] && t.box[2] >= seen[2] && t.box[3] >= seen[3] && t.dpi / 72 >= need * 0.8) return;
+      const box = [Math.max(0, x0 - w / 4), Math.max(0, y0 - h / 4), Math.min(W, x0 + w * 1.25), Math.min(H, y0 + h * 1.25)];
+      const px = Math.min(4096, Math.ceil(Math.max(box[2] - box[0], box[3] - box[1]) * need));
+      const mine = ++seq;
+      request<UnderlayData>("underlay", { pdf: u.pdf, page: u.page, clip: box, image_px: px, lines: false }).then(
+        (d) => mine === seq && setSheetTile({ url: d.image.url, box: d.image.box, dpi: d.image.dpi }),
+        () => {},
+      );
+    };
+    const stop = stores.view.subscribe(() => {
+      clearTimeout(timer);
+      timer = window.setTimeout(check, 250);
+    });
+    check();
+    return () => {
+      stop();
+      clearTimeout(timer);
+      seq++;
+    };
+  }, [sheetData, canUnderlay, stores]);
+
+  /** A PDF page chosen: it goes under the drawing, then the view is chosen on it. */
+  const startUnderlay = (pdf: string, info: { page: number; size: [number, number] }) => {
+    setChooseUnderlay(false);
+    const u: Underlay = { pdf, page: info.page, size: info.size, view: [0, 0, info.size[0], info.size[1]] };
+    // The sheet's corner: at the origin for an empty drawing; else at the drawing's corner, near it.
+    const live = elementsNow().filter((e) => !e.isDeleted);
+    let at = { x: 0, y: 0 };
+    if (live.length) {
+      const [x, y] = getCommonBounds(live as any);
+      at = { x, y };
+    }
+    setSheetData(null);
+    setSheetTile(null);
+    setUnderlay(u);
+    setPageAt(at);
+    markDirty(true);
+    setPickingView("first");
+  };
+  // Choosing the view: the whole sheet in sight.
+  useEffect(() => {
+    if (pickingView) requestAnimationFrame(() => showPage("page"));
+  }, [pickingView]); // eslint-disable-line react-hooks/exhaustive-deps
+  const showViewNext = useRef(false);
+  useEffect(() => {
+    if (!showViewNext.current) return;
+    showViewNext.current = false;
+    requestAnimationFrame(() => showPage("content"));
+  }, [underlay?.view]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** The view chosen: the content box; the sheet stays where it is, and so does the drawing. Its scale is offered. */
+  const pickView = (box: Underlay["view"]) => {
+    const u = underlayRef.current;
+    setPickingView(false);
+    if (!u) return;
+    setPageAt(atForView(u, pageRef.current.at, box));
+    setUnderlay({ ...u, view: box });
+    showViewNext.current = true;
+    markDirty(true);
+    const note = sheetDataRef.current?.scales ? noteForView(sheetDataRef.current.scales, box) : null;
+    setScaleNote(note);
+    if (note && !(scaled && note.scale.world === scale.world && note.scale.paper === scale.paper && note.scale.unit === scale.unit)) setAskScale(true);
+    else if (!scaled) setAskScale(true);
+  };
+
+  const removeUnderlay = () => {
+    setUnderlay(null);
+    setSheetData(null);
+    setSheetTile(null);
+    setSheetStatus(null);
+    markDirty(true);
+  };
+
+  /** The sheet's pictures in the scene: the whole page, and the sharper piece in view; without the PDF, the picture saved with the drawing. */
+  const sheetImages = (() => {
+    if (!underlay) return undefined;
+    const o = sheetOrigin(underlay, pageAt);
+    const rect = (b: readonly number[]) => ({ x: o.x + b[0] * PX_PER_PT, y: o.y + b[1] * PX_PER_PT, w: (b[2] - b[0]) * PX_PER_PT, h: (b[3] - b[1]) * PX_PER_PT });
+    if (sheetData) return [sheetData.image, ...(sheetTile ? [sheetTile] : [])].map((im) => ({ url: im.url, rect: rect(im.box) }));
+    if (drawing.underlay && drawing.underlayPicture && same(drawing.underlay.view, underlay.view)) return [{ url: drawing.underlayPicture, rect: rect(underlay.view) }];
+    return [];
+  })();
 
   /** A shape of the size typed, in the current style; selected, and the tool stays on if it was locked. */
   const commitSize = (shape: Shape) => {
@@ -1125,6 +1316,11 @@ function Editor({ name, drawing, onOpen, hostPage }: {
             />{" "}
             Show nodes
           </label>
+          {underlay && (
+            <label title="Snap to the lines of the PDF page under the drawing">
+              <input type="checkbox" checked={sheetSnapOn} disabled={!snapOn} onChange={(e) => setSheetSnapOn(e.target.checked)} /> Snap to the PDF's lines
+            </label>
+          )}
           <hr />
           {SNAP_KINDS.map((k) => (
             <label key={k.kind}>
@@ -1147,14 +1343,37 @@ function Editor({ name, drawing, onOpen, hostPage }: {
       <details className="ymd-dropdown ymd-page-menu" ref={pageMenu}>
         <summary title={`The page: ${pageText(page)}`}>Page</summary>
         <div className="ymd-menu">
-          <p className="ymd-menu-note">
-            <b>{pageText(page)}</b>
-            <br />
-            {hostPage
-              ? "The document's page (its _doc setup). The drawing prints no bigger than the content box."
-              : "The drawing prints no bigger than the content box."}
-          </p>
-          {!hostPage && (
+          {underlay ? (
+            <p className="ymd-menu-note">
+              <b>{fileName(underlay.pdf)}, page {underlay.page}</b>
+              <br />
+              The PDF page is under the drawing, at its own size. What's in the view prints, with the page under it.
+            </p>
+          ) : (
+            <p className="ymd-menu-note">
+              <b>{pageText(page)}</b>
+              <br />
+              {hostPage
+                ? "The document's page (its _doc setup). The drawing prints no bigger than the content box."
+                : "The drawing prints no bigger than the content box."}
+            </p>
+          )}
+          {canUnderlay && (
+            <>
+              {underlay && (
+                <>
+                  <button onClick={() => (pageMenu.current?.removeAttribute("open"), setPickingView("again"))}>Change the view…</button>
+                  <button onClick={() => (pageMenu.current?.removeAttribute("open"), showPage("content"))}>Show the view</button>
+                </>
+              )}
+              <button onClick={() => (pageMenu.current?.removeAttribute("open"), setChooseUnderlay(true))}>
+                {underlay ? "Choose another PDF page…" : "Draw over a PDF…"}
+              </button>
+              {underlay && <button onClick={() => (pageMenu.current?.removeAttribute("open"), removeUnderlay())}>Take the PDF page away</button>}
+              <hr />
+            </>
+          )}
+          {!hostPage && !underlay && (
             <>
               {SHEETS.map((p) => (
                 <button
@@ -1173,23 +1392,27 @@ function Editor({ name, drawing, onOpen, hostPage }: {
           <button
             onClick={() => {
               pageMenu.current?.removeAttribute("open");
-              showPage();
+              showPage("page");
             }}
           >
             Show the whole page
           </button>
-          <button
-            onClick={() => {
-              pageMenu.current?.removeAttribute("open");
-              const live = api.current?.getSceneElements() ?? [];
-              if (!live.length) return;
-              const [x, y] = getCommonBounds(live);
-              movePage({ x, y }, true);
-            }}
-          >
-            Move the page to the drawing
-          </button>
-          <p className="ymd-menu-note">Drag the page's label to move it.</p>
+          {!underlay && (
+            <>
+              <button
+                onClick={() => {
+                  pageMenu.current?.removeAttribute("open");
+                  const live = api.current?.getSceneElements() ?? [];
+                  if (!live.length) return;
+                  const [x, y] = getCommonBounds(live);
+                  movePage({ x, y }, true);
+                }}
+              >
+                Move the page to the drawing
+              </button>
+              <p className="ymd-menu-note">Drag the page's label to move it.</p>
+            </>
+          )}
         </div>
       </details>
       <button onClick={() => setAskScale(true)} title="The drawing's scale">
@@ -1204,7 +1427,7 @@ function Editor({ name, drawing, onOpen, hostPage }: {
 
   return (
     <div className={pickingWhat ? "ymd-editor ymd-picking" : "ymd-editor"}>
-      <PageLayer view={stores.view} page={page} at={pageAt} />
+      <PageLayer view={stores.view} page={page} at={pageAt} images={sheetImages} sheet={Boolean(underlay)} />
       <Excalidraw
         onExcalidrawAPI={(a) => {
           api.current = a;
@@ -1249,7 +1472,34 @@ function Editor({ name, drawing, onOpen, hostPage }: {
           }}
         />
       )}
-      <PageHandle view={stores.view} page={page} at={pageAt} onMove={movePage} outside={stores.outside} />
+      <PageHandle
+        view={stores.view}
+        page={page}
+        at={pageAt}
+        onMove={underlay ? undefined : movePage}
+        outside={stores.outside}
+        label={underlay ? `${fileName(underlay.pdf)} · page ${underlay.page} · view ${inchesText(underlay.view[2] - underlay.view[0])} × ${inchesText(underlay.view[3] - underlay.view[1])} in` : undefined}
+      />
+      {sheetStatus && !pickingView && (
+        <div className={sheetStatus.error ? "ymd-sheet-status error" : "ymd-sheet-status"} role="status">
+          {sheetStatus.text}
+        </div>
+      )}
+      {pickingView && underlay && (
+        <ViewPicker
+          view={stores.view}
+          origin={sheetOrigin(underlay, pageAt)}
+          size={underlay.size}
+          first={pickingView === "first"}
+          onPick={pickView}
+          onCancel={() => {
+            setPickingView(false);
+            showViewNext.current = true;
+            requestAnimationFrame(() => showPage("content"));
+          }}
+        />
+      )}
+      {chooseUnderlay && <UnderlayDialog onChoose={startUnderlay} onCancel={() => { setChooseUnderlay(false); focusCanvas(); }} />}
       <LeaderHandle view={stores.view} handle={stores.tipHandle} onDrag={dragTip} onDrop={dropTip} />
       <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} scale={scale} />
       {transformOf && (() => {
@@ -1284,7 +1534,21 @@ function Editor({ name, drawing, onOpen, hostPage }: {
           }}
         />
       )}
-      {askScale && <ScaleDialog scale={scale} onSet={setDrawingScale} onCancel={() => { setAskScale(false); focusCanvas(); }} />}
+      {askScale && (
+        <ScaleDialog
+          scale={scaleNote?.scale ?? scale}
+          note={scaleNote ? `Read from the sheet, under the view: ${scaleNote.text}. Check it's this view's scale.` : underlay && !scaled ? "No scale note was found for this view. Choose the scale the sheet is drawn at." : undefined}
+          onSet={(s) => {
+            setScaleNote(null);
+            setDrawingScale(s);
+          }}
+          onCancel={() => {
+            setScaleNote(null);
+            setAskScale(false);
+            focusCanvas();
+          }}
+        />
+      )}
     </div>
   );
 }

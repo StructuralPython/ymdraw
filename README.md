@@ -146,6 +146,24 @@ Fork commit [`1bd8257d`](https://github.com/StructuralPython/excalidraw/commit/1
   - [`App.tsx` 8232](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/components/App.tsx#L8232): and passes it to the host
   - [`App.tsx` 9101–9105](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/components/App.tsx#L9101-L9105): the drag handler gives the pointer-down state's handle
 
+## Drawing over a PDF page
+
+In YmStudio, Page › Draw over a PDF… puts a page of a PDF (an architect's sheet, say)
+under the drawing, at its own size, as the drawing's page. You then drag a box round the
+view the drawing is for: that's what prints, with the PDF page under it (ymprint places
+the page itself, as vectors). The view's scale is read from its title on the sheet and
+offered in the scale dialog.
+
+Your lines snap to the PDF's lines (endpoints, midpoints, intersections, perpendicular,
+nearest; a curve's ends), but they never become shapes in the drawing: YmStudio sends the
+page's lines, cleaned up by ymprint, and `SheetSnaps` (`src/underlay.ts`) hands them to the
+snap engine through `setExtraSnaps`. Zoomed in, a sharper image of the part in view is asked
+for. The drawing's SVG names the PDF (relative to the drawing's folder), the page and the view
+in `data-ymdraw-underlay`, and carries a picture of the view for YmStudio's card.
+
+The PDF work is the host's: YmStudio answers `ymdraw:request` messages (`src/host.ts`) when
+it lists `"underlay"` in the `features` of `ymdraw:open`. No change to the fork was needed.
+
 ## In YmStudio
 
 YmStudio bundles ymdraw as a payload: a `.tar.gz` of the built app with a

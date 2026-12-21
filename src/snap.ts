@@ -68,6 +68,8 @@ export interface SnapQuery {
   exclude?: { elementId: string; indices: readonly number[] | null }[];
   /** The point drawn from, for a perpendicular. */
   from?: Point | null;
+  /** Snap to the extra lines too (setExtraSnaps): yes unless false. */
+  extra?: boolean;
 }
 
 type Segment = [Point, Point, SegRef];
@@ -230,11 +232,33 @@ const near = (el: SnapElement, p: Point, r: number) => {
   return dist(p, { x: el.x + el.width / 2, y: el.y + el.height / 2 }) <= span;
 };
 
+/**
+ * Lines that aren't elements but are snapped to: a PDF sheet under the drawing
+ * (underlay.ts SheetSnaps). Its points are fixed, so snaps to them are "free"
+ * anchors. One at a time, set by the editor.
+ */
+export interface ExtraSnaps {
+  /** 'groups[i]': which line segs[i] is part of (pieces of one curve don't intersect each other). */
+  near(p: Point, r: number): { segs: [Point, Point][]; groups: number[]; points: { point: Point; kind: SnapKind }[] };
+}
+let extra: ExtraSnaps | null = null;
+export function setExtraSnaps(source: ExtraSnaps | null) {
+  extra = source;
+}
+/** Marks a segment that isn't an element's. */
+const EXTRA = "\u0000extra";
+
 /** The best snap within the radius of 'p', or null. */
 export function findSnap(p: Point, elements: readonly SnapElement[], q: SnapQuery): Snap | null {
   const r = (q.radius ?? 12) / q.zoom;
   const cands: Snap[] = [];
   const segs: Segment[] = [];
+  if (extra && q.extra !== false) {
+    const near = extra.near(p, r);
+    for (const c of near.points) if (q.kinds.has(c.kind)) cands.push({ point: c.point, kind: c.kind, anchor: { kind: "free", point: c.point } });
+    near.segs.forEach((s, i) => segs.push([s[0], s[1], { el: EXTRA, seg: near.groups[i] }]));
+  }
+  const free = (s: Segment, point: Point): Anchor | null => (s[2].el === EXTRA ? { kind: "free", point } : null);
   for (const el of elements) {
     if (el.isDeleted || isAnnotation(el) || !near(el, p, r)) continue;
     const ex = q.exclude?.find((e) => e.elementId === el.id);
@@ -246,22 +270,23 @@ export function findSnap(p: Point, elements: readonly SnapElement[], q: SnapQuer
   if (q.kinds.has("int")) {
     for (let i = 0; i < segs.length; i++)
       for (let j = i + 1; j < segs.length; j++) {
-        if (segs[i][2].el === segs[j][2].el && Math.abs(segs[i][2].seg - segs[j][2].seg) <= 1) continue; // a line's own corner
+        const a = segs[i][2], b = segs[j][2];
+        if (a.el === b.el && (a.el === EXTRA ? a.seg === b.seg : Math.abs(a.seg - b.seg) <= 1)) continue; // a line's own corner
         const x = intersect(segs[i][0], segs[i][1], segs[j][0], segs[j][1]);
-        if (x && dist(x, p) <= r) cands.push({ point: x, kind: "int", anchor: { kind: "int", a: segs[i][2], b: segs[j][2] } });
+        if (x && dist(x, p) <= r) cands.push({ point: x, kind: "int", anchor: free(segs[i], x) ?? free(segs[j], x) ?? { kind: "int", a: segs[i][2], b: segs[j][2] } });
       }
   }
   if (q.kinds.has("per") && q.from) {
     for (const s of segs) {
       const foot = closestOnSegment(q.from, s[0], s[1]);
       if (foot.t > 0 && foot.t < 1 && dist(foot.point, p) <= r && dist(foot.point, q.from) > 1e-6)
-        cands.push({ point: foot.point, kind: "per", anchor: { kind: "on", ...s[2], t: foot.t } });
+        cands.push({ point: foot.point, kind: "per", anchor: free(s, foot.point) ?? { kind: "on", ...s[2], t: foot.t } });
     }
   }
   if (q.kinds.has("nea")) {
     for (const s of segs) {
       const c = closestOnSegment(p, s[0], s[1]);
-      cands.push({ point: c.point, kind: "nea", anchor: { kind: "on", ...s[2], t: Math.max(0, Math.min(1, c.t)) } });
+      cands.push({ point: c.point, kind: "nea", anchor: free(s, c.point) ?? { kind: "on", ...s[2], t: Math.max(0, Math.min(1, c.t)) } });
     }
   }
   let best: Snap | null = null, bestScore = Infinity;

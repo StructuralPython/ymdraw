@@ -58,7 +58,7 @@ export function baseOf(origin: Point, elements: readonly SnapElement[], moving: 
 /** The moving elements' own point at the grab, or null when the grab isn't at one of them. */
 export function ownBase(origin: Point, elements: readonly SnapElement[], moving: ReadonlySet<string>, zoom: number): Point | null {
   const own = elements.filter((e) => moving.has(e.id));
-  return findSnap(origin, own, { zoom, kinds: OWN })?.point ?? null;
+  return findSnap(origin, own, { zoom, kinds: OWN, extra: false })?.point ?? null;
 }
 
 /** Point-to-point snaps for a moving selection's own points ('per' needs a 'from'; 'nea' would catch any edge). */
