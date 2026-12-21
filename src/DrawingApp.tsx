@@ -23,6 +23,7 @@ import { Overlay, type Box, type DimensionDraft, type LeaderDraft, type NodeMark
 import { ratioText, type DrawingScale } from "./scale";
 import { ScaleDialog } from "./ScaleDialog";
 import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind } from "./snap";
+import { lockedAxis, SnapMemory, trackedOrtho, trackedResize, type Axis } from "./snapMemory";
 import { createStore } from "./store";
 import { readDrawing, writeDrawing, type Drawing } from "./svgFile";
 import { hitElementBoundText, hitElementItself, setLineDashResolver } from "@excalidraw/element";
@@ -31,7 +32,7 @@ import { stackAt, type StackEntry } from "./pickStack";
 import { PickMenu, type PickState } from "./PickMenu";
 import { ROUNDNESS, setDirectionalBoxSelection, setDragCopyKey, setStrokeWidthPresets } from "@excalidraw/common";
 import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
-import { alignSnap, moveSnap, ortho, ownBase, ownPoints, resizeSnap, shapeFromSize, SIZE_FIELDS, type Handle, type Shape, type SizeTool } from "./precise";
+import { alignSnap, moveSnap, ownBase, ownPoints, resizeSnap, shapeFromSize, SIZE_FIELDS, type Handle, type Shape, type SizeTool } from "./precise";
 import { sized } from "./sized";
 import { COMMAND_KEYS, installShortcuts, KEY_OF, withKey, type Command } from "./shortcuts";
 import { mmOf, parseWeight, PENS, pxOf, reweigh, takesWeight, WEIGHT_KEYS, weightsPx, type WeightKey, type Weights } from "./lineweights";
@@ -43,6 +44,8 @@ import { pictureOf, UnderlayDialog, ViewPicker } from "./UnderlayUI";
 import { request } from "./host";
 import { setExtraSnaps } from "./snap";
 
+/** The snaps remembered for tracking: points, not the nearest point on a line. */
+const TRACKED: ReadonlySet<SnapKind> = new Set<SnapKind>(["end", "mid", "cen", "quad", "int"]);
 const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.01);
 const fileName = (path: string) => path.replace(/^.*[\\/]/, "");
 /** A length in points as inches on the sheet: 9.4 in. */
@@ -194,6 +197,7 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
       arrayPreview: createStore<Box[]>([]),
       ghost: createStore<Point[][]>([]),
       pickOutline: createStore<Point[][]>([]),
+      track: createStore<Point[][]>([]),
       nodes: createStore<NodeMark[]>([]),
       /** The selected leader's tip, for its handle. */
       tipHandle: createStore<TipHandle>(null),
@@ -254,6 +258,26 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
     [stores],
   );
 
+  // Snap tracking (snapMemory.ts): points the pointer snapped to during a drag along an axis.
+  const memory = useRef(new SnapMemory());
+  const orthoKey = useRef<string | null>(null);
+  const orthoLock = useRef<Axis | null>(null);
+  useEffect(() => {
+    const up = () => {
+      memory.current.clear();
+      orthoKey.current = null;
+      orthoLock.current = null;
+      stores.track.set([]);
+    };
+    window.addEventListener("pointerup", up, true);
+    return () => window.removeEventListener("pointerup", up, true);
+  }, [stores]);
+  /** Shows a remembered point being used: its marker, and a dashed line from it to what it lines up. */
+  const showTracked = (used: (Point & { kind?: string })[], to: Point[]) => {
+    stores.snap.set(used.length ? { point: used[0], kind: (used[0].kind as SnapKind) ?? "end", anchor: { kind: "free", point: used[0] } } : null);
+    stores.track.set(used.map((u, i) => [u, to[i]]));
+  };
+
   // Excalidraw asks here where its own tools (and the dimension tool's clicks) put a point.
   const snapPointer = useCallback(
     (point: Point, ctx: SnapPointerContext) => {
@@ -274,6 +298,8 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
       if (ctx.tool === "selection" && !ctx.linearEditing && api.current) {
         stores.snap.set(null);
         if (ctx.phase === "down") {
+          memory.current.clear();
+          stores.track.set([]);
           moveOrigin.current = point;
           moveBase.current = undefined;
           moveScene.current = elementsNow().map((e) => ({ ...e }));
@@ -289,6 +315,28 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
           // Rotated shapes resize along their own axes: not snapped.
           const box = before.length && before.every((e) => !e.angle) ? extentsOf(before as any) : null;
           if (!box) return null;
+          // Tracking: a point the pointer snaps to (off to the side, say) is remembered; level with
+          // one, the dragged edge goes to it.
+          const h = ctx.transformHandle;
+          const others = (elementsNow() as any[]).filter((e) => !moving.has(e.id));
+          const found = findSnap(point, others, { zoom: ctx.zoom, kinds: new Set([...live.current.kinds].filter((k) => TRACKED.has(k))) });
+          if (found) memory.current.remember(found.point, found.kind);
+          const edge = { x: h.includes("w") ? box.minX : box.maxX, y: h.includes("n") ? box.minY : box.maxY };
+          const t = trackedResize(moveOrigin.current, point, edge, h, memory.current, 12 / ctx.zoom);
+          if (t) {
+            // Where the edge (or corner) is after the move, for the tracking line.
+            const dx = t.pointer.x - moveOrigin.current.x, dy = t.pointer.y - moveOrigin.current.y;
+            const lo = { x: box.minX + (h.includes("w") ? dx : 0), y: box.minY + (h.includes("n") ? dy : 0) };
+            const hi = { x: box.maxX + (h.includes("e") ? dx : 0), y: box.maxY + (h.includes("s") ? dy : 0) };
+            const clamp = (v: number, a: number, b: number) => Math.min(Math.max(v, a), b);
+            const edgeY = h.includes("n") ? lo.y : hi.y;
+            showTracked(
+              t.used,
+              t.used.map((u) => (/[ns]/.test(h) && Math.abs(u.y - edgeY) < 1e-6 ? { x: clamp(u.x, lo.x, hi.x), y: u.y } : { x: u.x, y: clamp(u.y, lo.y, hi.y) })),
+            );
+            return t.pointer;
+          }
+          stores.track.set([]);
           const r = resizeSnap(moveOrigin.current, point, box, ctx.transformHandle as Handle, elementsNow() as any, moving, { zoom: ctx.zoom, kinds: live.current.kinds });
           stores.snap.set(r?.target ?? null);
           return r?.pointer ?? null;
@@ -337,9 +385,27 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
         }
       }
       if (dimension && draft?.stage === 1 && draft.a) from = draft.a.point;
-      const snapped = snapAt(point, ctx.zoom, exclude, from)?.point ?? null;
-      // Shift: a line's next point, or a dragged point, goes straight across or straight up.
-      if (shiftKey && from && !dimension && (ctx.newElement || ctx.linearEditing)) return ortho(snapped ?? point, from);
+      const hit = snapAt(point, ctx.zoom, exclude, from);
+      const snapped = hit?.point ?? null;
+      // Shift: a line's next point, or a dragged point, goes straight across or straight up. Points
+      // snapped to on the way are remembered: level with one, the point goes to it (snapMemory.ts).
+      if (shiftKey && from && !dimension && (ctx.newElement || ctx.linearEditing)) {
+        const key = ctx.newElement ? `new ${ctx.newElement.id} ${ctx.newElement.pointIndex}` : `edit ${ctx.linearEditing!.id} ${ctx.linearEditing!.pointIndices.join(",")}`;
+        if (key !== orthoKey.current) {
+          orthoKey.current = key;
+          memory.current.clear();
+          orthoLock.current = null;
+        }
+        if (hit && TRACKED.has(hit.kind)) memory.current.remember(hit.point, hit.kind);
+        const tol = 12 / ctx.zoom;
+        const dir = lockedAxis(point, from, orthoLock.current, 3 * tol);
+        orthoLock.current = dir.locked;
+        const r = trackedOrtho(point, snapped ?? point, from, dir.axis, memory.current, tol);
+        if (r.used) showTracked([r.used], [r.point]);
+        else stores.track.set([]);
+        return r.point;
+      }
+      stores.track.set([]);
       return snapped;
     },
     [snapAt, stores],
@@ -1575,7 +1641,7 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
       )}
       {chooseUnderlay && <UnderlayDialog onChoose={startUnderlay} onCancel={() => { setChooseUnderlay(false); focusCanvas(); }} />}
       <LeaderHandle view={stores.view} handle={stores.tipHandle} onDrag={dragTip} onDrop={dropTip} />
-      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} pick={stores.pickOutline} scale={scale} />
+      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} pick={stores.pickOutline} track={stores.track} scale={scale} />
       {pick && <PickMenu pick={pick} onHover={outlinePick} onPick={pickEntry} onClose={closePick} />}
       {transformOf && (() => {
         const els = transformElementsNow();

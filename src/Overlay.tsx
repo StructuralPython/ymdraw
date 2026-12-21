@@ -39,7 +39,7 @@ function Marker({ kind, x, y }: { kind: SnapKind; x: number; y: number }) {
   );
 }
 
-export function Overlay({ view, snap, draft, leader, nodes, trim, array, ghost, pick, scale }: {
+export function Overlay({ view, snap, draft, leader, nodes, trim, array, ghost, pick, track, scale }: {
   view: Store<View>;
   snap: Store<Snap | null>;
   draft: Store<DimensionDraft>;
@@ -50,9 +50,11 @@ export function Overlay({ view, snap, draft, leader, nodes, trim, array, ghost, 
   ghost: Store<Point[][]>;
   /** The entry pointed at in the Shift menu (PickMenu), outlined. */
   pick: Store<Point[][]>;
+  /** Snap tracking: from a remembered point to what it lines up (snapMemory.ts). */
+  track: Store<Point[][]>;
   scale: DrawingScale;
 }) {
-  const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes), tr = useStore(trim), boxes = useStore(array), ghosts = useStore(ghost), picked = useStore(pick);
+  const v = useStore(view), s = useStore(snap), d = useStore(draft), ns = useStore(nodes), tr = useStore(trim), boxes = useStore(array), ghosts = useStore(ghost), picked = useStore(pick), tracks = useStore(track);
   const sx = (p: Point) => (p.x + v.scrollX) * v.zoom, sy = (p: Point) => (p.y + v.scrollY) * v.zoom;
   const l = useStore(leader);
   let preview = null;
@@ -101,6 +103,9 @@ export function Overlay({ view, snap, draft, leader, nodes, trim, array, ghost, 
       {tr.waste && <polyline className="ymd-waste" points={tr.waste.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />}
       {ghosts.map((g, i) => (
         <polyline key={`g${i}`} className="ymd-ghost" points={g.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />
+      ))}
+      {tracks.map((g, i) => (
+        <polyline key={`t${i}`} className="ymd-track" points={g.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />
       ))}
       {picked.map((g, i) => (
         <polyline key={`p${i}`} className="ymd-picked" points={g.map((p) => `${sx(p)},${sy(p)}`).join(" ")} />
