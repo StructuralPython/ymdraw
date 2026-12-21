@@ -27,7 +27,7 @@ describe("markup for ymprint's PDF of annotations", () => {
     expect(arrow.arrows).toEqual([false, true]);
   });
 
-  it("a leader is one item: its line, arrowhead, frame and note", () => {
+  it("a leader is one item: its line, arrowhead, frame and note (a solid arrowhead, from before 0.7)", () => {
     const leader = { kind: "leader", v: 1, frame: "box" };
     const part = (p: string) => ({ groupIds: ["g"], customData: { ymdraw: leader, ymdrawPart: p } });
     const m = exportMarkup(
@@ -51,7 +51,7 @@ describe("markup for ymprint's PDF of annotations", () => {
     });
   });
 
-  it("a dimension is one item: extension lines, the line between the arrow tips, the value", () => {
+  it("a dimension is one item: extension lines, the line between the arrow tips, open arrowheads, the value", () => {
     const dim = { kind: "dimension" };
     const part = (p: string) => ({ groupIds: ["d"], customData: { ymdraw: dim, ymdrawPart: p } });
     const seg = (id: string, p: string, x: number, y: number, dx: number, dy: number) => ({ ...base, ...part(p), id, type: "line", x, y, width: 0, height: 0, points: [[0, 0], [dx, dy]] as [number, number][] });
@@ -60,8 +60,9 @@ describe("markup for ymprint's PDF of annotations", () => {
         seg("e0", "ext0", 100, 100, 0, -40),
         seg("e1", "ext1", 300, 100, 0, -40),
         seg("ln", "line", 108, 70, 184, 0),
-        { ...base, ...part("arrow0"), id: "a0", type: "line", x: 100, y: 70, width: 0, height: 0, points: [[0, 0], [9, -2], [9, 2], [0, 0]], polygon: true },
-        { ...base, ...part("arrow1"), id: "a1", type: "line", x: 300, y: 70, width: 0, height: 0, points: [[0, 0], [-9, -2], [-9, 2], [0, 0]], polygon: true },
+        // Open arrowheads: barb, tip, barb.
+        { ...base, ...part("arrow0"), id: "a0", type: "line", x: 109, y: 68, width: 0, height: 0, points: [[0, 0], [-9, 2], [0, 4]] },
+        { ...base, ...part("arrow1"), id: "a1", type: "line", x: 291, y: 68, width: 0, height: 0, points: [[0, 0], [9, 2], [0, 4]] },
         { ...base, ...part("text"), id: "t", type: "text", x: 180, y: 50, width: 40, height: 16, text: "5.00", fontSize: 14 },
       ],
       origin,
@@ -73,6 +74,8 @@ describe("markup for ymprint's PDF of annotations", () => {
       line: [[0, 20], [200, 20]],
       note: { text: "5.00" },
     });
+    // Tip, then the barbs' ends.
+    expect((m.items[0] as any).arrows[0]).toEqual([[0, 20], [9, 18], [9, 22]]);
     expect((m.items[0] as any).arrows[1]).toEqual([[200, 20], [191, 18], [191, 22]]);
   });
 });

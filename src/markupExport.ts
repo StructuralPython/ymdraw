@@ -28,7 +28,9 @@
  *   note: "text", "x", "y", "w", "h" (the text's box), "size" (the font size, SVG units), "align": "left" | "center" | "right",
  *         "angle" (degrees, clockwise), "color", "opacity"
  *
- * A leader's line runs from its arrowhead's base to the end of its shoulder;
+ * A leader's line runs from its tip to the end of its shoulder (drawn before
+ * 0.7: from its arrowhead's base); an arrowhead is its tip, then the ends of
+ * its barbs, drawn open;
  * a dimension's line between its arrowheads' tips. Pictures are left out.
  */
 import { linetypeOf } from "./linetypes";
@@ -111,8 +113,14 @@ export function exportMarkup(elements: readonly El[], origin: Point, dashedAs = 
         const e = parts.get(part);
         return e ? linePoints(e as any) : null;
       };
+      // An arrowhead as tip, barb, barb: drawn open (barb, tip, barb), or solid before 0.7 (tip, corner, corner, tip).
+      const head = (part: string) => {
+        const p = pts(part);
+        if (!p || p.length < 3) return null;
+        return (parts.get(part) as any).polygon || p.length === 4 ? p.slice(0, 3) : [p[1], p[0], p[2]];
+      };
       if (kind === "leader") {
-        const line = parts.get("line"), frame = parts.get("frame"), arrow = pts("arrow");
+        const line = parts.get("line"), frame = parts.get("frame"), arrow = head("arrow");
         if (!line) continue;
         items.push({
           type: "leader",
@@ -120,13 +128,13 @@ export function exportMarkup(elements: readonly El[], origin: Point, dashedAs = 
           fill: frame && !isNone(frame.backgroundColor) ? frame.backgroundColor : null,
           frame: el.customData!.ymdraw.frame ?? "none",
           line: pts("line")!.map(at),
-          arrow: arrow ? arrow.slice(0, 3).map(at) : null,
+          arrow: arrow ? arrow.map(at) : null,
           box: frame ? [r(frame.x - origin.x), r(frame.y - origin.y), r(frame.width), r(frame.height)] : null,
           note: note(text),
         });
       } else {
         const line = parts.get("line");
-        const a0 = pts("arrow0"), a1 = pts("arrow1");
+        const a0 = head("arrow0"), a1 = head("arrow1");
         if (!line || !a0 || !a1) continue;
         items.push({
           type: "dimension",
@@ -134,7 +142,7 @@ export function exportMarkup(elements: readonly El[], origin: Point, dashedAs = 
           fill: null,
           ext: ["ext0", "ext1"].map(pts).filter((p): p is Point[] => !!p && p.length >= 2).map((p) => [at(p[0]), at(p[p.length - 1])]),
           line: [at(a0[0]), at(a1[0])],
-          arrows: [a0, a1].map((a) => a.slice(0, 3).map(at)),
+          arrows: [a0, a1].map((a) => a.map(at)),
           note: note(text),
         });
       }

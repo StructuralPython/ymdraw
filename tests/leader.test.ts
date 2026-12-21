@@ -10,11 +10,14 @@ describe("leader geometry", () => {
     expect(g.line[1]).toEqual({ x: 100, y: -60 });
     expect(g.line[2]).toEqual({ x: 100 + LEADER.shoulder, y: -60 });
     expect(g.text).toEqual({ x: 100 + LEADER.shoulder + LEADER.gap, y: -68 });
-    expect(g.arrow![0]).toEqual(tip);
-    // The leg stops at the arrowhead's base, on the line to the elbow.
-    const base = g.line[0];
-    expect(Math.hypot(base.x, base.y)).toBeCloseTo(LEADER.arrowLength);
-    expect(base.y / base.x).toBeCloseTo(-0.6);
+    // The leg runs to the tip: it is the shaft of an open arrowhead, whose barbs reach back along it.
+    expect(g.line[0]).toEqual(tip);
+    const [at, b1, b2] = g.arrow!;
+    expect(at).toEqual(tip);
+    const mid = { x: (b1.x + b2.x) / 2, y: (b1.y + b2.y) / 2 };
+    expect(Math.hypot(mid.x, mid.y)).toBeCloseTo(LEADER.arrowLength);
+    expect(mid.y / mid.x).toBeCloseTo(-0.6);
+    expect(Math.hypot(b1.x - b2.x, b1.y - b2.y)).toBeCloseTo(LEADER.arrowWidth);
   });
   it("a note left of the tip ends at the shoulder", () => {
     const g = leaderGeometry(tip, { x: -100, y: 40 }, 50, 16, "none");
