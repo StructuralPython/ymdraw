@@ -56,6 +56,7 @@ const MODIFIERS: Row[] = [
   { label: "Copy while dragging", keys: ["Ctrl", "Drag"], isOr: false },
   { label: "No snaps while held", keys: ["Alt"] },
   { label: "Straight across or straight up", keys: ["Shift", "Drag"], isOr: false },
+  { label: "Pick from overlapping shapes: Shift with the pointer over them", keys: ["Shift"] },
   { label: "Select what's wholly inside (blue): drag left to right", keys: ["Drag →"] },
   { label: "Select what the box touches (green): drag right to left", keys: ["Drag ←"] },
 ];

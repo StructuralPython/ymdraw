@@ -25,7 +25,10 @@ import { ScaleDialog } from "./ScaleDialog";
 import { findSnap, linePoints, SNAP_KINDS, type Point, type Snap, type SnapKind } from "./snap";
 import { createStore } from "./store";
 import { readDrawing, writeDrawing, type Drawing } from "./svgFile";
-import { setLineDashResolver } from "@excalidraw/element";
+import { hitElementBoundText, hitElementItself, setLineDashResolver } from "@excalidraw/element";
+import { pointFrom } from "@excalidraw/math";
+import { stackAt, type StackEntry } from "./pickStack";
+import { PickMenu, type PickState } from "./PickMenu";
 import { ROUNDNESS, setDirectionalBoxSelection, setDragCopyKey, setStrokeWidthPresets } from "@excalidraw/common";
 import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
 import { alignSnap, moveSnap, ortho, ownBase, ownPoints, resizeSnap, shapeFromSize, SIZE_FIELDS, type Handle, type Shape, type SizeTool } from "./precise";
@@ -190,6 +193,7 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
       trim: createStore<TrimView>({ cutter: null, waste: null }),
       arrayPreview: createStore<Box[]>([]),
       ghost: createStore<Point[][]>([]),
+      pickOutline: createStore<Point[][]>([]),
       nodes: createStore<NodeMark[]>([]),
       /** The selected leader's tip, for its handle. */
       tipHandle: createStore<TipHandle>(null),
@@ -400,10 +404,80 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
     return () => document.removeEventListener("pointerdown", down, true);
   }, []);
 
+  // Shift over overlapping shapes, with the Pointer tool: a menu to pick one from the stack (pickStack.ts).
+  const [pick, setPick] = useState<PickState>(null);
+  /** Where the pointer is (screen), whether it is over the drawing, and whether a button is down. */
+  const pointer = useRef({ x: 0, y: 0, onCanvas: false, pressed: false });
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      pointer.current = { x: e.clientX, y: e.clientY, onCanvas: e.target instanceof HTMLCanvasElement, pressed: e.buttons !== 0 };
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerdown", move, true);
+    window.addEventListener("pointerup", move, true);
+    return () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerdown", move, true);
+      window.removeEventListener("pointerup", move, true);
+    };
+  }, []);
+  const openPick = () => {
+    const ptr = pointer.current;
+    if (!api.current || !ptr.onCanvas || ptr.pressed || pick) return;
+    const st = api.current.getAppState() as any;
+    if (st.activeTool.type !== "selection" || st.editingTextElement || st.newElement || st.multiElement || st.openDialog || st.selectedLinearElement?.isEditing) return;
+    const z = st.zoom.value;
+    const at = pointFrom<any>((ptr.x - st.offsetLeft) / z - st.scrollX, (ptr.y - st.offsetTop) / z - st.scrollY);
+    const all = api.current.getSceneElements();
+    const map = api.current.getSceneElementsMapIncludingDeleted?.() ?? new Map(all.map((e) => [e.id, e]));
+    const hit = (el: any) => {
+      // As Excalidraw tests a click, but for every shape, not only the topmost.
+      const threshold = Math.max(el.strokeWidth / 2 + 0.1, (0.85 * 8) / z);
+      return hitElementItself({ point: at, element: el, threshold, elementsMap: map as any }) || hitElementBoundText(at, el, map as any, threshold);
+    };
+    const entries = stackAt(all as any, hit, st.editingGroupId ?? null);
+    if (entries.length < 2) return;
+    stores.snap.set(null);
+    setPick({ x: ptr.x, y: ptr.y, entries });
+  };
+  const openPickRef = useRef(openPick);
+  openPickRef.current = openPick;
+  const outlinePick = useCallback(
+    (entry: StackEntry | null) => {
+      if (!entry || !api.current) return stores.pickOutline.set([]);
+      const ids = new Set(entry.ids);
+      const els = api.current.getSceneElements().filter((e) => ids.has(e.id));
+      if (!els.length) return stores.pickOutline.set([]);
+      const [x1, y1, x2, y2] = getCommonBounds(els);
+      stores.pickOutline.set([[{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }, { x: x1, y: y1 }]]);
+    },
+    [stores],
+  );
+  const closePick = useCallback(() => {
+    setPick(null);
+    stores.pickOutline.set([]);
+  }, [stores]);
+  /** The entry picked joins the selection. */
+  const pickEntry = useCallback(
+    (entry: StackEntry) => {
+      closePick();
+      if (!api.current) return;
+      const st = api.current.getAppState();
+      const selectedElementIds: Record<string, true> = { ...(st.selectedElementIds as any) };
+      for (const id of entry.ids) selectedElementIds[id] = true;
+      const selectedGroupIds = { ...(st.selectedGroupIds ?? {}) } as Record<string, boolean>;
+      if (entry.group) selectedGroupIds[entry.group] = true;
+      api.current.updateScene({ appState: { selectedElementIds, selectedGroupIds } as any, captureUpdate: CaptureUpdateAction.NEVER });
+      focusCanvas();
+    },
+    [closePick],
+  );
+
   // Keys: Ctrl S saves; Esc steps back out of a dimension; Shift makes it horizontal or vertical.
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.key === "Shift") shift.current = true;
+      if (e.key === "Shift" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) openPickRef.current();
       if (e.key === "Alt") {
         altHeld.current = true;
         stores.snap.set(null);
@@ -1501,7 +1575,8 @@ function Editor({ name, drawing, onOpen, hostPage, canUnderlay }: {
       )}
       {chooseUnderlay && <UnderlayDialog onChoose={startUnderlay} onCancel={() => { setChooseUnderlay(false); focusCanvas(); }} />}
       <LeaderHandle view={stores.view} handle={stores.tipHandle} onDrag={dragTip} onDrop={dropTip} />
-      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} scale={scale} />
+      <Overlay view={stores.view} snap={stores.snap} draft={stores.draft} leader={stores.leader} nodes={stores.nodes} trim={stores.trim} array={stores.arrayPreview} ghost={stores.ghost} pick={stores.pickOutline} scale={scale} />
+      {pick && <PickMenu pick={pick} onHover={outlinePick} onPick={pickEntry} onClose={closePick} />}
       {transformOf && (() => {
         const els = transformElementsNow();
         const ext = extentsOf(els.filter((e: any) => !e.customData?.ymdraw) as any) ?? extentsOf(els as any);
