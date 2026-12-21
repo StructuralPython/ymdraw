@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeOf, LEADER, leaderGeometry, newLeader, type LeaderData } from "../src/leader";
+import { changeOf, LEADER, leaderGeometry, newLeader, placeNote, type Frame, type LeaderData } from "../src/leader";
 
 const tip = { x: 0, y: 0 };
 
@@ -67,5 +67,50 @@ describe("what was moved", () => {
   });
   it("the line dragged off on its own is put back", () => {
     expect(changeOf(d, b.line.map((p) => shift(p, 5, 0)), b.text, b.frame)).toEqual({ kind: "none" });
+  });
+});
+
+describe("where the leg meets the note", () => {
+  const frames: Frame[] = ["none", "box", "circle"];
+  it("a note above the tip, within its width: the middle of its bottom edge, no shoulder", () => {
+    for (const frame of frames) {
+      const p = placeNote(tip, { x: -25, y: -80 }, 50, 16, frame);
+      expect(p.attach).toBe("bottom");
+      expect(p.elbow.x).toBeCloseTo(0);
+      const g = leaderGeometry(tip, p.elbow, 50, 16, frame, p.attach);
+      expect(g.side).toBe(0);
+      expect(g.line[2]).toEqual(g.line[1]);
+      expect(g.text.x).toBeCloseTo(-25);
+      expect(g.text.y).toBeCloseTo(-80);
+      // The edge is under the text (and its frame).
+      expect(p.elbow.y).toBeGreaterThan(-80 + 16 - 1e-9);
+      if (g.frame) expect(g.frame.y + g.frame.h).toBeCloseTo(p.elbow.y);
+    }
+  });
+  it("a note below the tip: the middle of its top edge", () => {
+    const p = placeNote(tip, { x: -10, y: 60 }, 50, 16, "box");
+    expect(p.attach).toBe("top");
+    const g = leaderGeometry(tip, p.elbow, 50, 16, "box", p.attach);
+    expect(g.frame!.y).toBeCloseTo(p.elbow.y);
+    expect(g.text).toEqual({ x: expect.closeTo(-10), y: expect.closeTo(60) });
+  });
+  it("a note dragged across the tip stays where it is put: right, then the middle, then left", () => {
+    for (const frame of frames) {
+      const sides: number[] = [];
+      for (let x = 60; x >= -120; x -= 0.5) {
+        const p = placeNote(tip, { x, y: -60 }, 50, 16, frame);
+        const g = leaderGeometry(tip, p.elbow, 50, 16, frame, p.attach);
+        expect(g.text.x).toBeCloseTo(x);
+        expect(g.text.y).toBeCloseTo(-60);
+        if (sides[sides.length - 1] !== g.side) sides.push(g.side);
+      }
+      expect(sides).toEqual([1, 0, -1]);
+    }
+  });
+  it("a note beside the tip keeps the shoulder it had", () => {
+    const g = leaderGeometry(tip, { x: 100, y: -60 }, 50, 16, "none");
+    expect(placeNote(tip, g.text, 50, 16, "none")).toEqual({ elbow: { x: expect.closeTo(100), y: expect.closeTo(-60) } });
+    const l = leaderGeometry(tip, { x: -100, y: 40 }, 50, 16, "circle");
+    expect(placeNote(tip, l.text, 50, 16, "circle").elbow.x).toBeCloseTo(-100);
   });
 });
