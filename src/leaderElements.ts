@@ -18,7 +18,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
 import { STROKE } from "./dimensionElements";
 import { sized } from "./sized";
-import { changeOf, LEADER, leaderGeometry, leaderOf, type Box, type LeaderData } from "./leader";
+import { changeOf, LEADER, leaderGeometry, leaderOf, placeNote, type Box, type LeaderData } from "./leader";
 import { anchorsAt, type NodeIndex } from "./nodes";
 import { closestOnSegment, geometryOf, linePoints, resolveAnchor, type Anchor, type Point, type SnapElement } from "./snap";
 import { ordered } from "./ordered";
@@ -45,7 +45,7 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
         [{ type: "text", x: 0, y: 0, text, fontSize: LEADER.fontSize, fontFamily: FONT_FAMILY["Liberation Sans"], strokeColor: stroke } as any],
         { regenerateIds: true },
       )[0] as any);
-  const g = leaderGeometry(data.tip, data.elbow, t.width, t.height, data.frame);
+  const g = leaderGeometry(data.tip, data.elbow, t.width, t.height, data.frame, data.attach);
   const built = {
     line: g.line,
     text: { x: g.text.x, y: g.text.y, w: t.width, h: t.height },
@@ -53,6 +53,7 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
   };
   const d: LeaderData = { ...data, built, reanchor: undefined };
   delete d.reanchor;
+  if (!d.attach) delete d.attach;
   const common = (part: LeaderPart) => ({ strokeColor: stroke, strokeWidth: 1, roughness: 0, groupIds: [groupId], customData: { ymdraw: d, ymdrawPart: part }, locked: false });
   const rel = (pts: Point[]) => pts.map((p) => [p.x - pts[0].x, p.y - pts[0].y] as [number, number]);
   const skeletons: any[] = [{ type: "line", x: g.line[0].x, y: g.line[0].y, points: rel(g.line), ...common("line") }];
@@ -79,7 +80,7 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
       ...common("frame"),
     });
   const els = sized(convertToExcalidrawElements(skeletons, { regenerateIds: true }) as any[]);
-  const align = data.frame !== "none" ? "center" : g.side === 1 ? "left" : "right";
+  const align = data.frame !== "none" || g.side === 0 ? "center" : g.side === 1 ? "left" : "right";
   t = { ...t, x: g.text.x, y: g.text.y, textAlign: align, verticalAlign: "middle", angle: 0, groupIds: [groupId], customData: { ymdraw: d, ymdrawPart: "text" }, locked: false };
   els.push(t);
   if (!old) return els;
@@ -166,17 +167,23 @@ function tipOf(d: LeaderData, index: NodeIndex | null, byId: Map<string, SnapEle
 }
 
 /**
- * A leader whose note is being dragged: where its elbow goes (moved as the
- * text has moved since it was built). Null when its text hasn't moved, was
- * resized (edited), or the leader is new (a copy being made).
+ * A leader whose note is being dragged: where its text is now. Null when its
+ * text hasn't moved, was resized (edited), or the leader is new (a copy being
+ * made).
  */
-function liveNote(gid: string, g: Group, seen?: Set<string>): { elbow: Point } | null {
+function liveNote(gid: string, g: Group, seen?: Set<string>): Point | null {
   const d = g.data, b = d.built, text = g.parts.get("text") as any;
   if (!b || !text || !seen?.has(gid)) return null;
   if (Math.abs(text.width - b.text.w) > EPS || Math.abs(text.height - b.text.h) > EPS) return null;
   const by = { x: text.x - b.text.x, y: text.y - b.text.y };
   if (Math.hypot(by.x, by.y) <= EPS) return null;
-  return { elbow: { x: d.elbow.x + by.x, y: d.elbow.y + by.y } };
+  return { x: text.x, y: text.y };
+}
+
+/** Where the leg meets a leader's note, its text at 'at' and 'tip' where the tip is. */
+function placed(d: LeaderData, tip: Point, at: Point, text: { width: number; height: number }) {
+  const p = placeNote(tip, at, text.width, text.height, d.frame);
+  return { elbow: p.elbow, attach: p.attach };
 }
 
 /**
@@ -188,7 +195,10 @@ export function setLeaderTip(api: ExcalidrawImperativeAPI, gid: string, tip: Poi
   const all = api.getSceneElementsIncludingDeleted();
   const g = leaderGroups(all).get(gid);
   if (!g) return false;
-  const els = buildLeader({ ...g.data, tip, anchor }, g.parts);
+  // The note stays where it is: the leg meets it on the side (or the edge) facing the new tip.
+  const text = g.parts.get("text") as any;
+  const note = text && g.data.built ? placed(g.data, tip, { x: text.x, y: text.y }, text) : {};
+  const els = buildLeader({ ...g.data, tip, anchor, ...note }, g.parts);
   const kept = new Set(els.map((e) => e.id));
   const gone = new Set([...g.parts.values()].filter((el) => !kept.has(el.id)).map((el) => el.id));
   const byId = new Map(els.map((e) => [e.id, e]));
@@ -219,7 +229,8 @@ export function followLeaders(
       // else (its tip dragged, a copy being made) waits until it is let go.
       const live = liveNote(gid, g, seen);
       if (live) {
-        const els = buildLeader({ ...g.data, elbow: live.elbow, tip: tipOf(g.data, index, byId) }, g.parts);
+        const tip = tipOf(g.data, index, byId);
+        const els = buildLeader({ ...g.data, tip, ...placed(g.data, tip, live, g.parts.get("text") as any) }, g.parts);
         const kept = new Set(els.map((e) => e.id));
         for (const el of g.parts.values()) if (!kept.has(el.id)) removed.add(el.id);
         for (const el of els) replaced.set(el.id, el);
@@ -260,6 +271,13 @@ export function followLeaders(
       if (p) tip = index ? index.canonical(p) : p; // its element gone: the tip stays put
     }
     const b = d.built;
+    // The note goes where it was put (it moves as the elbow did): the leg meets it on the side, or
+    // the edge, facing the tip. Edited text keeps its elbow, so it grows away from the shoulder.
+    let attach = d.attach;
+    if (b && Math.abs(b.text.w - box.w) <= EPS && Math.abs(b.text.h - box.h) <= EPS) {
+      const at = { x: b.text.x + elbow.x - d.elbow.x, y: b.text.y + elbow.y - d.elbow.y };
+      ({ elbow, attach } = placed(d, tip, at, text));
+    }
     const linePts = line ? linePoints(line as any) : [];
     const stale =
       !b ||
@@ -275,9 +293,9 @@ export function followLeaders(
       Math.abs(b.text.h - box.h) > EPS ||
       Math.abs(b.text.x - box.x) > EPS ||
       Math.abs(b.text.y - box.y) > EPS;
-    const movedTip = Math.hypot(tip.x - d.tip.x, tip.y - d.tip.y) > EPS || Math.hypot(elbow.x - d.elbow.x, elbow.y - d.elbow.y) > EPS;
+    const movedTip = Math.hypot(tip.x - d.tip.x, tip.y - d.tip.y) > EPS || Math.hypot(elbow.x - d.elbow.x, elbow.y - d.elbow.y) > EPS || attach !== d.attach;
     if (!stale && !movedTip && change.kind === "none") continue;
-    d = { ...d, tip, elbow, anchor };
+    d = { ...d, tip, elbow, anchor, attach };
     const els = buildLeader(d, g.parts);
     // A part no longer drawn (the arrowhead of a leg grown too short) goes.
     const kept = new Set(els.map((e) => e.id));
