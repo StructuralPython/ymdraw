@@ -52,7 +52,7 @@ describe("markup for ymprint's PDF of annotations", () => {
   });
 
   it("a dimension is one item: extension lines, the line between the arrow tips, open arrowheads, the value", () => {
-    const dim = { kind: "dimension" };
+    const dim = { kind: "dimension", a: { x: 100, y: 110 }, b: { x: 300, y: 110 } };
     const part = (p: string) => ({ groupIds: ["d"], customData: { ymdraw: dim, ymdrawPart: p } });
     const seg = (id: string, p: string, x: number, y: number, dx: number, dy: number) => ({ ...base, ...part(p), id, type: "line", x, y, width: 0, height: 0, points: [[0, 0], [dx, dy]] as [number, number][] });
     const m = exportMarkup(
@@ -72,10 +72,26 @@ describe("markup for ymprint's PDF of annotations", () => {
       type: "dimension",
       ext: [[[0, 50], [0, 10]], [[200, 50], [200, 10]]],
       line: [[0, 20], [200, 20]],
+      measured: [[0, 60], [200, 60]],
       note: { text: "5.00" },
     });
     // Tip, then the barbs' ends.
     expect((m.items[0] as any).arrows[0]).toEqual([[0, 20], [9, 18], [9, 22]]);
     expect((m.items[0] as any).arrows[1]).toEqual([[200, 20], [191, 18], [191, 22]]);
+  });
+});
+
+import { DIM, isFilled } from "../src/dimension";
+
+describe("arrowheads", () => {
+  it("are open, 30° between the barbs", () => {
+    expect(2 * Math.atan(DIM.arrowWidth / 2 / DIM.arrowLength) * 180 / Math.PI).toBeCloseTo(30);
+  });
+  it("a solid, filled or narrower head is drawn again", () => {
+    const head = (w: number, more = {}) => ({ backgroundColor: "transparent", points: [[0, 0], [-DIM.arrowLength, w / 2], [0, w]], ...more }) as any;
+    expect(isFilled(head(DIM.arrowWidth))).toBe(false);
+    expect(isFilled(head(1 / MM_PER_PX))).toBe(true); // 0.7's first, narrower head
+    expect(isFilled(head(DIM.arrowWidth, { backgroundColor: "#1e1e1e" }))).toBe(true);
+    expect(isFilled({ backgroundColor: "#1e1e1e", polygon: true, points: [[0, 0], [9, -2], [9, 2], [0, 0]] } as any)).toBe(true);
   });
 });

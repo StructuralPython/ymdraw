@@ -16,7 +16,7 @@
 import { CaptureUpdateAction, convertToExcalidrawElements, FONT_FAMILY, newElementWith } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
-import { DIM, dimensionDirection, dimensionGeometry } from "./dimension";
+import { DIM, dimensionDirection, dimensionGeometry, isFilled } from "./dimension";
 import { dot, migrate, normal, placing, sub, type DimensionData } from "./dimensionData";
 import { chooseAnchors, type NodeIndex } from "./nodes";
 import { formatLength, worldMm, type DrawingScale } from "./scale";
@@ -29,8 +29,6 @@ export { migrate, newDimension, placing, type DimensionData } from "./dimensionD
 export type Part = "ext0" | "ext1" | "line" | "arrow0" | "arrow1" | "text";
 
 export const STROKE = "#1e1e1e";
-/** A solid arrowhead (a closed, filled line, as before 0.7), or one given a fill: redrawn open. */
-export const isFilled = (el: ExcalidrawElement): boolean => Boolean((el as any).polygon) || (el.backgroundColor !== "transparent" && el.backgroundColor !== "");
 const EPS = 1e-6;
 
 export const dimensionOf = (el: { customData?: any }): DimensionData | null => {
@@ -196,7 +194,7 @@ export function followDimensions(
       }
     }
     const moved = Math.hypot(a.x - d.a.x, a.y - d.a.y) > EPS || Math.hypot(b.x - d.b.x, b.y - d.b.y) > EPS || Math.abs(offset - d.offset) > EPS;
-    // A dimension from before 0.7 has solid arrowheads: it is redrawn with open ones.
+    // A dimension from before 0.7 has solid (or narrower) arrowheads: it is redrawn with this version's.
     const solid = g.complete && ["arrow0", "arrow1"].some((p) => isFilled(g.parts.get(p as Part)!));
     if (!moved && !force && !solid && g.complete) continue;
     const els = buildDimension({ ...d, a, b, offset }, scale, g.complete ? g.parts : undefined);
