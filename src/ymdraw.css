@@ -173,3 +173,6 @@
 .ymd-pick button { padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ymd-pick button.active { background: var(--button-hover-bg, #f1f0ff); }
 .ymd-picked { fill: rgba(105, 101, 219, .06); stroke: #6965db; stroke-width: 1.5; stroke-dasharray: 4 3; }
+
+/* Snap tracking: a remembered point lined up with the edge or point being dragged. */
+.ymd-track { fill: none; stroke: #00a862; stroke-width: 1; stroke-dasharray: 2 3; }
