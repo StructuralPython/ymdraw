@@ -1,7 +1,7 @@
 /**
  * Leaders and callouts as ordinary Excalidraw elements, in one group: the
- * line (tip or arrowhead base, elbow, end of the shoulder), a solid arrowhead
- * (a closed, filled line), the text and, for a callout, its frame (a box or a
+ * line (tip, elbow, end of the shoulder), an open arrowhead (a line through
+ * one barb's end, the tip and the other's), the text and, for a callout, its frame (a box or a
  * circle). Each carries the leader's definition in customData.ymdraw and its
  * part in customData.ymdrawPart, so plain Excalidraw still shows them.
  *
@@ -16,7 +16,7 @@
 import { CaptureUpdateAction, convertToExcalidrawElements, FONT_FAMILY, newElementWith } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
-import { STROKE } from "./dimensionElements";
+import { isFilled, STROKE } from "./dimensionElements";
 import { sized } from "./sized";
 import { changeOf, LEADER, leaderGeometry, leaderOf, placeNote, type Box, type LeaderData } from "./leader";
 import { anchorsAt, type NodeIndex } from "./nodes";
@@ -57,17 +57,10 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
   const common = (part: LeaderPart) => ({ strokeColor: stroke, strokeWidth: 1, roughness: 0, groupIds: [groupId], customData: { ymdraw: d, ymdrawPart: part }, locked: false });
   const rel = (pts: Point[]) => pts.map((p) => [p.x - pts[0].x, p.y - pts[0].y] as [number, number]);
   const skeletons: any[] = [{ type: "line", x: g.line[0].x, y: g.line[0].y, points: rel(g.line), ...common("line") }];
-  if (g.arrow)
-    skeletons.push({
-      type: "line",
-      x: g.arrow[0].x,
-      y: g.arrow[0].y,
-      points: [...rel(g.arrow), [0, 0]],
-      polygon: true,
-      backgroundColor: stroke,
-      fillStyle: "solid",
-      ...common("arrow"),
-    });
+  if (g.arrow) {
+    const [tip, b1, b2] = g.arrow;
+    skeletons.push({ type: "line", x: b1.x, y: b1.y, points: rel([b1, tip, b2]), backgroundColor: "transparent", ...common("arrow") });
+  }
   if (g.frame)
     skeletons.push({
       type: data.frame === "circle" ? "ellipse" : "rectangle",
@@ -89,7 +82,7 @@ export function buildLeader(data: LeaderData, old?: Map<LeaderPart, ExcalidrawEl
     if (!prev) return fresh;
     if (fresh === t) return newElementWith(prev, { x: t.x, y: t.y, textAlign: t.textAlign, verticalAlign: t.verticalAlign, angle: t.angle, customData: t.customData }) as ExcalidrawElement;
     const { id, groupIds, seed, index, frameId, boundElements, opacity, link, version } = prev;
-    // The frame keeps the fill it was given; the arrowhead is always filled with the stroke.
+    // The frame keeps the fill it was given; the arrowhead is never filled.
     // A new version (force), so history and the renderer see the change.
     const fill = fresh.customData.ymdrawPart === "frame" ? { backgroundColor: prev.backgroundColor, fillStyle: prev.backgroundColor === "transparent" ? "solid" : prev.fillStyle } : {};
     return newElementWith({ ...fresh, ...fill, id, groupIds, seed, index, frameId, boundElements, opacity, link, version } as any, {}, true) as ExcalidrawElement;
@@ -287,8 +280,8 @@ export function followLeaders(
       !line ||
       (!g.parts.get("arrow") && Math.hypot(tip.x - elbow.x, tip.y - elbow.y) > LEADER.arrowLength * 1.5) ||
       (d.frame !== "none" && !frame) ||
-      // A fill picked for the whole leader is the frame's: the arrowhead stays the stroke's colour.
-      (g.parts.get("arrow") && (g.parts.get("arrow") as any).backgroundColor !== (line as any)?.strokeColor) ||
+      // A fill picked for the whole leader is the frame's; an arrowhead from before 0.7 was solid.
+      (g.parts.get("arrow") && isFilled(g.parts.get("arrow")!)) ||
       Math.abs(b.text.w - box.w) > EPS ||
       Math.abs(b.text.h - box.h) > EPS ||
       Math.abs(b.text.x - box.x) > EPS ||

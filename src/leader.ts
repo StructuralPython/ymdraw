@@ -67,9 +67,9 @@ export interface LeaderData {
 }
 
 export interface LeaderGeometry {
-  /** Tip (or the arrowhead's base), elbow, end of the shoulder (the elbow again with no shoulder). */
+  /** Tip, elbow, end of the shoulder (the elbow again with no shoulder). */
   line: [Point, Point, Point];
-  /** The arrowhead: tip, then the two corners of its base. None when the leg is too short. */
+  /** The arrowhead: tip, then the ends of its two barbs (an open arrowhead). None when the leg is too short. */
   arrow: [Point, Point, Point] | null;
   /** The text's top-left corner. */
   text: Point;
@@ -102,16 +102,15 @@ export function leaderGeometry(tip: Point, elbow: Point, w: number, h: number, f
   const leg = { x: tip.x - elbow.x, y: tip.y - elbow.y };
   const len = Math.hypot(leg.x, leg.y);
   let arrow: LeaderGeometry["arrow"] = null;
-  let start = tip;
   if (len > LEADER.arrowLength * 1.5) {
     const u = { x: leg.x / len, y: leg.y / len };
     const n = { x: -u.y, y: u.x };
     const base = { x: tip.x - u.x * LEADER.arrowLength, y: tip.y - u.y * LEADER.arrowLength };
     const half = LEADER.arrowWidth / 2;
     arrow = [tip, { x: base.x + n.x * half, y: base.y + n.y * half }, { x: base.x - n.x * half, y: base.y - n.y * half }];
-    start = base; // the leg stops at the arrowhead, so its stroke doesn't poke past the tip
   }
-  return { line: [start, elbow, end], arrow, text, frame: box, side };
+  // The leg runs to the tip: it is the arrow's shaft.
+  return { line: [tip, elbow, end], arrow, text, frame: box, side };
 }
 
 /**

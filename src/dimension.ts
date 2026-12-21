@@ -14,7 +14,7 @@ export const DIM = {
   gap: 1 / MM_PER_PX, // between the object and an extension line
   beyond: 1.5 / MM_PER_PX, // extension line past the dimension line
   textGap: 1 / MM_PER_PX, // dimension line to text
-  arrowLength: 2.5 / MM_PER_PX, // a solid arrowhead, as in CAD
+  arrowLength: 2.5 / MM_PER_PX, // an open arrowhead: the line and two barbs
   arrowWidth: 1 / MM_PER_PX,
   fontSize: 13,
 };
@@ -24,7 +24,7 @@ export interface DimensionGeometry {
   ext: [[Point, Point], [Point, Point]];
   /** The dimension line, between the arrowheads. */
   line: [Point, Point];
-  /** The two arrowheads, as triangles: tip, then the two corners of the base. */
+  /** The two arrowheads: tip, then the ends of its two barbs. */
   arrows: [[Point, Point, Point], [Point, Point, Point]];
   /** The measured length (scene px). */
   length: number;
