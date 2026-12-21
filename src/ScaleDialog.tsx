@@ -9,7 +9,13 @@ const UNITS: { unit: Unit; label: string }[] = [
 ];
 
 /** The drawing's scale: a preset or a ratio, the units dimensions are written in, and their precision. */
-export function ScaleDialog({ scale, onSet, onCancel }: { scale: DrawingScale; onSet: (s: DrawingScale) => void; onCancel: () => void }) {
+export function ScaleDialog({ scale, note, onSet, onCancel }: {
+  scale: DrawingScale;
+  /** Where the scale offered came from (a PDF sheet's view title), or a word on choosing it. */
+  note?: string;
+  onSet: (s: DrawingScale) => void;
+  onCancel: () => void;
+}) {
   const [ratio, setRatio] = useState(ratioText(scale));
   const [unit, setUnit] = useState<Unit>(scale.unit);
   const [precision, setPrecision] = useState(scale.precision);
@@ -28,6 +34,7 @@ export function ScaleDialog({ scale, onSet, onCancel }: { scale: DrawingScale; o
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
       >
         <h2>Drawing scale</h2>
+        {note && <p className="ymd-hint">{note}</p>}
         <label>
           <span>Preset</span>
           <select
