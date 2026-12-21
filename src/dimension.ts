@@ -15,7 +15,7 @@ export const DIM = {
   beyond: 1.5 / MM_PER_PX, // extension line past the dimension line
   textGap: 1 / MM_PER_PX, // dimension line to text
   arrowLength: 2.5 / MM_PER_PX, // an open arrowhead: the line and two barbs
-  arrowWidth: 1 / MM_PER_PX,
+  arrowWidth: 2 * (2.5 / MM_PER_PX) * Math.tan(Math.PI / 12), // 30° between the barbs
   fontSize: 13,
 };
 
@@ -93,3 +93,13 @@ export function dimensionGeometry(a: Point, b: Point, c: Point, mode: DimensionM
   const arrows: [[Point, Point, Point], [Point, Point, Point]] = [head(pa, along), head(pb, { x: -along.x, y: -along.y })];
   return { ext: [extOf(a, offA), extOf(b, offB)], line: [pa, pb], arrows, length, text: { at, angle } };
 }
+
+/**
+ * An arrowhead to draw again: solid (a closed, filled line, as before 0.7), given a fill,
+ * or not this version's open 30° head (barb, tip, barb, DIM.arrowWidth across).
+ */
+export const isFilled = (el: { backgroundColor: string; points?: readonly (readonly number[])[]; polygon?: boolean }): boolean => {
+  const pts = el.points;
+  if (el.polygon || (el.backgroundColor !== "transparent" && el.backgroundColor !== "") || pts?.length !== 3) return true;
+  return Math.abs(Math.hypot(pts[2][0] - pts[0][0], pts[2][1] - pts[0][1]) - DIM.arrowWidth) > 1e-3;
+};

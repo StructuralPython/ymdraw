@@ -16,7 +16,8 @@
 import { CaptureUpdateAction, convertToExcalidrawElements, FONT_FAMILY, newElementWith } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
-import { isFilled, STROKE } from "./dimensionElements";
+import { STROKE } from "./dimensionElements";
+import { isFilled } from "./dimension";
 import { sized } from "./sized";
 import { changeOf, LEADER, leaderGeometry, leaderOf, placeNote, type Box, type LeaderData } from "./leader";
 import { anchorsAt, type NodeIndex } from "./nodes";
