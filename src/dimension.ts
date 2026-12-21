@@ -15,7 +15,8 @@ export const DIM = {
   beyond: 1.5 / MM_PER_PX, // extension line past the dimension line
   textGap: 1 / MM_PER_PX, // dimension line to text
   arrowLength: 2.5 / MM_PER_PX, // an open arrowhead: the line and two barbs
-  arrowWidth: 2 * (2.5 / MM_PER_PX) * Math.tan(Math.PI / 12), // 30° between the barbs
+  arrowWidth: 2 * (2.5 / MM_PER_PX) * Math.tan(Math.PI / 12), // 30° between the barbs (leaders)
+  tick: 2.5 / MM_PER_PX, // a dimension's end: an architectural tick, 45° to the line, this long
   fontSize: 13,
 };
 
@@ -24,8 +25,8 @@ export interface DimensionGeometry {
   ext: [[Point, Point], [Point, Point]];
   /** The dimension line, between the arrowheads. */
   line: [Point, Point];
-  /** The two arrowheads: tip, then the ends of its two barbs. */
-  arrows: [[Point, Point, Point], [Point, Point, Point]];
+  /** The two ticks, each through an end of the dimension line: its two ends. */
+  ticks: [[Point, Point], [Point, Point]];
   /** The measured length (scene px). */
   length: number;
   /** The text's centre and its angle (radians, kept readable: between -90° and 90°). */
@@ -84,14 +85,12 @@ export function dimensionGeometry(a: Point, b: Point, c: Point, mode: DimensionM
   const up = { x: Math.sin(angle), y: -Math.cos(angle) }; // screen "up" for text at this angle
   const middle = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
   const at = add(middle, up, DIM.textGap + DIM.fontSize * 0.62);
-  // Arrowheads point outwards to the extension lines, from inside the dimension line.
-  const along = { x: (pb.x - pa.x) / length, y: (pb.y - pa.y) / length };
-  const head = (tip: Point, inward: Point): [Point, Point, Point] => {
-    const base = add(tip, inward, DIM.arrowLength);
-    return [tip, add(base, n, DIM.arrowWidth / 2), add(base, n, -DIM.arrowWidth / 2)];
-  };
-  const arrows: [[Point, Point, Point], [Point, Point, Point]] = [head(pa, along), head(pb, { x: -along.x, y: -along.y })];
-  return { ext: [extOf(a, offA), extOf(b, offB)], line: [pa, pb], arrows, length, text: { at, angle } };
+  // Ticks: "/" as the value reads, 45° anticlockwise from the line's reading direction.
+  const r = { x: Math.cos(angle), y: Math.sin(angle) };
+  const t = { x: (r.x + r.y) * Math.SQRT1_2, y: (r.y - r.x) * Math.SQRT1_2 };
+  const tick = (p: Point): [Point, Point] => [add(p, t, -DIM.tick / 2), add(p, t, DIM.tick / 2)];
+  const ticks: [[Point, Point], [Point, Point]] = [tick(pa), tick(pb)];
+  return { ext: [extOf(a, offA), extOf(b, offB)], line: [pa, pb], ticks, length, text: { at, angle } };
 }
 
 /**
@@ -102,4 +101,11 @@ export const isFilled = (el: { backgroundColor: string; points?: readonly (reado
   const pts = el.points;
   if (el.polygon || (el.backgroundColor !== "transparent" && el.backgroundColor !== "") || pts?.length !== 3) return true;
   return Math.abs(Math.hypot(pts[2][0] - pts[0][0], pts[2][1] - pts[0][1]) - DIM.arrowWidth) > 1e-3;
+};
+
+/** A dimension end to draw again: not this version's tick (two points, DIM.tick long, no fill), as an arrowhead from before. */
+export const isTick = (el: { backgroundColor: string; points?: readonly (readonly number[])[]; polygon?: boolean }): boolean => {
+  const pts = el.points;
+  if (el.polygon || (el.backgroundColor !== "transparent" && el.backgroundColor !== "") || pts?.length !== 2) return false;
+  return Math.abs(Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) - DIM.tick) <= 1e-3;
 };
