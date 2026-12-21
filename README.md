@@ -146,6 +146,16 @@ Fork commit [`1bd8257d`](https://github.com/StructuralPython/excalidraw/commit/1
   - [`App.tsx` 8232](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/components/App.tsx#L8232): and passes it to the host
   - [`App.tsx` 9101–9105](https://github.com/StructuralPython/excalidraw/blob/1bd8257d237588482464501e22207b3a00b084a6/packages/excalidraw/components/App.tsx#L9101-L9105): the drag handler gives the pointer-down state's handle
 
+### 2026-12-21: a host's dash pattern change redraws the element
+
+Fork commit [`4ce0b6c7`](https://github.com/StructuralPython/excalidraw/commit/4ce0b6c7a5f9afc8266db21dacd2b57b06fa0776).
+
+- **Change in Excalidraw:** `isDrawnTheSame` ignores `customData`, so an element changed only there kept its cached shape. With a `setLineDashResolver` set, it also compares the patterns the resolver gives, and an element whose pattern changed is drawn again.
+- **What it allows in ymdraw:** Changing a line from one linetype to another (Hidden to Hidden (half)) shows at once. ymdraw names the linetype in `customData`, and both are Excalidraw's "dashed", so before this the line kept its old dashes until it went back to Continuous.
+- **Code:**
+  - [`shape.ts` 141–148](https://github.com/StructuralPython/excalidraw/blob/4ce0b6c7a5f9afc8266db21dacd2b57b06fa0776/packages/element/src/shape.ts#L141-L148): the patterns compared in `isDrawnTheSame`
+  - [`lineDashResolver.test.ts`](https://github.com/StructuralPython/excalidraw/blob/4ce0b6c7a5f9afc8266db21dacd2b57b06fa0776/packages/element/tests/lineDashResolver.test.ts): the test
+
 ## Drawing over a PDF page
 
 In YmStudio, Page › Draw over a PDF… puts a page of a PDF (an architect's sheet, say)
