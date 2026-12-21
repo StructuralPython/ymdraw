@@ -51,7 +51,7 @@ describe("markup for ymprint's PDF of annotations", () => {
     });
   });
 
-  it("a dimension is one item: extension lines, the line between the arrow tips, open arrowheads, the value", () => {
+  it("a dimension is one item: extension lines, its line, its ends (ticks), the value", () => {
     const dim = { kind: "dimension", a: { x: 100, y: 110 }, b: { x: 300, y: 110 } };
     const part = (p: string) => ({ groupIds: ["d"], customData: { ymdraw: dim, ymdrawPart: p } });
     const seg = (id: string, p: string, x: number, y: number, dx: number, dy: number) => ({ ...base, ...part(p), id, type: "line", x, y, width: 0, height: 0, points: [[0, 0], [dx, dy]] as [number, number][] });
@@ -59,9 +59,10 @@ describe("markup for ymprint's PDF of annotations", () => {
       [
         seg("e0", "ext0", 100, 100, 0, -40),
         seg("e1", "ext1", 300, 100, 0, -40),
-        seg("ln", "line", 108, 70, 184, 0),
-        // Open arrowheads: barb, tip, barb.
-        { ...base, ...part("arrow0"), id: "a0", type: "line", x: 109, y: 68, width: 0, height: 0, points: [[0, 0], [-9, 2], [0, 4]] },
+        seg("ln", "line", 100, 70, 200, 0),
+        // Ticks: two points each.
+        seg("a0", "arrow0", 96, 74, 8, -8),
+        // An arrowhead (barb, tip, barb), as a drawing from before 0.7 has.
         { ...base, ...part("arrow1"), id: "a1", type: "line", x: 291, y: 68, width: 0, height: 0, points: [[0, 0], [9, 2], [0, 4]] },
         { ...base, ...part("text"), id: "t", type: "text", x: 180, y: 50, width: 40, height: 16, text: "5.00", fontSize: 14 },
       ],
@@ -75,9 +76,9 @@ describe("markup for ymprint's PDF of annotations", () => {
       measured: [[0, 60], [200, 60]],
       note: { text: "5.00" },
     });
-    // Tip, then the barbs' ends.
-    expect((m.items[0] as any).arrows[0]).toEqual([[0, 20], [9, 18], [9, 22]]);
-    expect((m.items[0] as any).arrows[1]).toEqual([[200, 20], [191, 18], [191, 22]]);
+    // A tick's two ends; an arrowhead's tip, then its barbs' ends.
+    expect((m.items[0] as any).ends[0]).toEqual([[-4, 24], [4, 16]]);
+    expect((m.items[0] as any).ends[1]).toEqual([[200, 20], [191, 18], [191, 22]]);
   });
 });
 

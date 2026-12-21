@@ -1,7 +1,7 @@
 /**
  * Dimensions as ordinary Excalidraw elements: two extension lines, the
- * dimension line, two open arrowheads (a line through each barb's end and the
- * tip) and the text,
+ * dimension line, two ticks (architectural, 45° to the line, through its ends)
+ * and the text,
  * in one group. Each element carries the dimension's definition in
  * customData.ymdraw, and its part in customData.ymdrawPart, so plain
  * Excalidraw still shows the drawing and ymdraw can rebuild it.
@@ -16,7 +16,7 @@
 import { CaptureUpdateAction, convertToExcalidrawElements, FONT_FAMILY, newElementWith } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement } from "@excalidraw/element/types";
-import { DIM, dimensionDirection, dimensionGeometry, isFilled } from "./dimension";
+import { DIM, dimensionDirection, dimensionGeometry, isTick } from "./dimension";
 import { dot, migrate, normal, placing, sub, type DimensionData } from "./dimensionData";
 import { chooseAnchors, type NodeIndex } from "./nodes";
 import { formatLength, worldMm, type DrawingScale } from "./scale";
@@ -54,14 +54,8 @@ export function buildDimension(data: DimensionData, scale: DrawingScale, old?: M
     { type: "line", ...seg(...g.ext[0]), ...common("ext0") },
     { type: "line", ...seg(...g.ext[1]), ...common("ext1") },
     { type: "line", ...seg(...g.line), ...common("line") },
-    ...g.arrows.map(([tip, b1, b2], i) => ({
-      type: "line",
-      x: b1.x,
-      y: b1.y,
-      points: [[0, 0], [tip.x - b1.x, tip.y - b1.y], [b2.x - b1.x, b2.y - b1.y]],
-      backgroundColor: "transparent",
-      ...common(i ? "arrow1" : "arrow0"),
-    })),
+    // The ticks keep the arrowheads' part names ("arrow0", "arrow1"), so older drawings rebuild in place.
+    ...g.ticks.map(([p, q], i) => ({ type: "line", ...seg(p, q), backgroundColor: "transparent", ...common(i ? "arrow1" : "arrow0") })),
     {
       type: "text",
       x: g.text.at.x,
@@ -194,8 +188,8 @@ export function followDimensions(
       }
     }
     const moved = Math.hypot(a.x - d.a.x, a.y - d.a.y) > EPS || Math.hypot(b.x - d.b.x, b.y - d.b.y) > EPS || Math.abs(offset - d.offset) > EPS;
-    // A dimension from before 0.7 has solid (or narrower) arrowheads: it is redrawn with this version's.
-    const solid = g.complete && ["arrow0", "arrow1"].some((p) => isFilled(g.parts.get(p as Part)!));
+    // A dimension with arrowheads (from before 0.7) is redrawn with ticks.
+    const solid = g.complete && ["arrow0", "arrow1"].some((p) => !isTick(g.parts.get(p as Part)! as any));
     if (!moved && !force && !solid && g.complete) continue;
     const els = buildDimension({ ...d, a, b, offset }, scale, g.complete ? g.parts : undefined);
     if (!els.length) continue; // its points met: keep the old drawing until they part

@@ -21,7 +21,7 @@
  *     {"type": "leader", "frame": "none" | "box" | "circle", "line": [[x, y], ...], "arrow": [[x, y] × 3] | null,
  *        "box": [x, y, w, h] | null, "note": {...note}, ...stroke},
  *     {"type": "dimension", "measured": [[x, y], [x, y]] | null, "ext": [[[x, y], [x, y]], ...], "line": [[x, y], [x, y]],
- *        "arrows": [[[x, y] × 3], ...], "note": {...note}, ...stroke}
+ *        "ends": [[[x, y] × 2 (a tick) or × 3 (an arrowhead: tip, barbs)] | null, ...], "note": {...note}, ...stroke}
  *   ]}
  *
  *   stroke: "id", "color": "#1e1e1e", "fill": "#ffffff" | null, "width": mm, "dash": [mm, ...] | null, "opacity": 0 to 1
@@ -134,8 +134,10 @@ export function exportMarkup(elements: readonly El[], origin: Point, dashedAs = 
         });
       } else {
         const line = parts.get("line");
-        const a0 = head("arrow0"), a1 = head("arrow1");
-        if (!line || !a0 || !a1) continue;
+        const lp = pts("line");
+        if (!line || !lp || lp.length < 2) continue;
+        // Each end: a tick (its two ends), or, from before 0.7, an arrowhead (tip, barb, barb).
+        const end = (part: string) => (pts(part)?.length === 2 ? pts(part)!.map(at) : head(part)?.map(at) ?? null);
         const dd = el.customData!.ymdraw;
         items.push({
           type: "dimension",
@@ -144,8 +146,8 @@ export function exportMarkup(elements: readonly El[], origin: Point, dashedAs = 
           measured: dd.a && dd.b ? [at(dd.a), at(dd.b)] : null,
           fill: null,
           ext: ["ext0", "ext1"].map(pts).filter((p): p is Point[] => !!p && p.length >= 2).map((p) => [at(p[0]), at(p[p.length - 1])]),
-          line: [at(a0[0]), at(a1[0])],
-          arrows: [a0, a1].map((a) => a.map(at)),
+          line: [at(lp[0]), at(lp[lp.length - 1])],
+          ends: [end("arrow0"), end("arrow1")],
           note: note(text),
         });
       }
