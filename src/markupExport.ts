@@ -146,7 +146,8 @@ export function exportMarkup(elements: readonly El[], origin: Point, dashedAs = 
           measured: dd.a && dd.b ? [at(dd.a), at(dd.b)] : null,
           fill: null,
           ext: ["ext0", "ext1"].map(pts).filter((p): p is Point[] => !!p && p.length >= 2).map((p) => [at(p[0]), at(p[p.length - 1])]),
-          line: [at(lp[0]), at(lp[lp.length - 1])],
+          // From the start of "line" to the end of "line1" (the line either side of the value; one line before 0.7).
+          line: [at(lp[0]), at((pts("line1") ?? lp)[(pts("line1") ?? lp).length - 1])],
           ends: [end("arrow0"), end("arrow1")],
           note: note(text),
         });

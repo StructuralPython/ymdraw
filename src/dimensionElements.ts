@@ -26,7 +26,11 @@ import { sized } from "./sized";
 
 export { migrate, newDimension, placing, type DimensionData } from "./dimensionData";
 
-export type Part = "ext0" | "ext1" | "line" | "arrow0" | "arrow1" | "text";
+/** "line" and "line1": the dimension line either side of the value, which sits in a break in it. */
+export type Part = "ext0" | "ext1" | "line" | "line1" | "arrow0" | "arrow1" | "text";
+const PARTS: Part[] = ["ext0", "ext1", "line", "line1", "arrow0", "arrow1", "text"];
+/** Room either side of the value in the break in the dimension line, for its font size. */
+export const VALUE_PAD = 0.25;
 
 export const STROKE = "#1e1e1e";
 const EPS = 1e-6;
@@ -50,17 +54,30 @@ export function buildDimension(data: DimensionData, scale: DrawingScale, old?: M
   const stroke = (old?.get("line") as any)?.strokeColor ?? STROKE;
   const common = (part: Part) => ({ strokeColor: stroke, strokeWidth: 1, roughness: 0, groupIds: [groupId], customData: { ymdraw: data, ymdrawPart: part }, locked: false });
   const seg = (p: Point, q: Point) => ({ x: p.x, y: p.y, points: [[0, 0], [q.x - p.x, q.y - p.y]] as [number, number][] });
+  // The value first: the break in the dimension line fits it.
+  const value = formatLength(worldMm(g.length, scale), scale);
+  const [pa, pb] = g.line;
+  const middle = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+  const textWidth = (convertToExcalidrawElements([{ type: "text", x: 0, y: 0, text: value, fontSize: DIM.fontSize, fontFamily: FONT_FAMILY["Liberation Sans"] } as any])[0] as any).width as number;
+  const half = textWidth / 2 + VALUE_PAD * DIM.fontSize;
+  // The value sits in a break in the line, on it; where the line is too short for that (it
+  // must show past the ticks), above it, with the line whole (in two halves).
+  const inline = g.length / 2 > half + DIM.tick / 2;
+  const u = { x: (pb.x - pa.x) / g.length, y: (pb.y - pa.y) / g.length };
+  const gap = inline ? half : 0;
+  const at = inline ? middle : g.text.at;
   const skeletons: any[] = [
     { type: "line", ...seg(...g.ext[0]), ...common("ext0") },
     { type: "line", ...seg(...g.ext[1]), ...common("ext1") },
-    { type: "line", ...seg(...g.line), ...common("line") },
+    { type: "line", ...seg(pa, { x: middle.x - u.x * gap, y: middle.y - u.y * gap }), ...common("line") },
+    { type: "line", ...seg({ x: middle.x + u.x * gap, y: middle.y + u.y * gap }, pb), ...common("line1") },
     // The ticks keep the arrowheads' part names ("arrow0", "arrow1"), so older drawings rebuild in place.
     ...g.ticks.map(([p, q], i) => ({ type: "line", ...seg(p, q), backgroundColor: "transparent", ...common(i ? "arrow1" : "arrow0") })),
     {
       type: "text",
-      x: g.text.at.x,
-      y: g.text.at.y,
-      text: formatLength(worldMm(g.length, scale), scale),
+      x: at.x,
+      y: at.y,
+      text: value,
       fontSize: DIM.fontSize,
       fontFamily: FONT_FAMILY["Liberation Sans"],
       textAlign: "center",
@@ -72,7 +89,7 @@ export function buildDimension(data: DimensionData, scale: DrawingScale, old?: M
   const els = sized(convertToExcalidrawElements(skeletons, { regenerateIds: true }) as any[]);
   // Centre the text on its point (it was placed by its corner).
   const t = els.find((e) => e.type === "text");
-  if (t) Object.assign(t, { x: g.text.at.x - t.width / 2, y: g.text.at.y - t.height / 2 });
+  if (t) Object.assign(t, { x: at.x - t.width / 2, y: at.y - t.height / 2 });
   if (!old) return els;
   return els.map((fresh) => {
     const prev = old.get(fresh.customData.ymdrawPart) as any;
@@ -86,7 +103,7 @@ export function buildDimension(data: DimensionData, scale: DrawingScale, old?: M
 interface Group {
   data: DimensionData;
   parts: Map<Part, ExcalidrawElement>;
-  /** All six parts, made by this version (else it is rebuilt as a new group). */
+  /** Its parts, made by this version (else it is rebuilt as a new group); "line1" may be missing (added when it is rebuilt). */
   complete: boolean;
 }
 
@@ -106,7 +123,7 @@ export function dimensionGroups(all: readonly ExcalidrawElement[]): Map<string, 
     if (part) g.parts.set(part, el);
     else g.complete = false;
   }
-  for (const g of groups.values()) if (g.parts.size !== 6) g.complete = false;
+  for (const g of groups.values()) if (PARTS.some((p) => p !== "line1" && !g.parts.has(p))) g.complete = false;
   return groups;
 }
 
@@ -188,8 +205,8 @@ export function followDimensions(
       }
     }
     const moved = Math.hypot(a.x - d.a.x, a.y - d.a.y) > EPS || Math.hypot(b.x - d.b.x, b.y - d.b.y) > EPS || Math.abs(offset - d.offset) > EPS;
-    // A dimension with arrowheads (from before 0.7) is redrawn with ticks.
-    const solid = g.complete && ["arrow0", "arrow1"].some((p) => !isTick(g.parts.get(p as Part)! as any));
+    // A dimension with arrowheads, or its value above a whole line (from before 0.7), is redrawn.
+    const solid = g.complete && (!g.parts.has("line1") || ["arrow0", "arrow1"].some((p) => !isTick(g.parts.get(p as Part)! as any)));
     if (!moved && !force && !solid && g.complete) continue;
     const els = buildDimension({ ...d, a, b, offset }, scale, g.complete ? g.parts : undefined);
     if (!els.length) continue; // its points met: keep the old drawing until they part
