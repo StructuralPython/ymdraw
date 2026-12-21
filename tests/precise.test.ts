@@ -145,4 +145,42 @@ describe("resizeSnap: a dragged edge or corner snaps to the other geometry", () 
     const els = [rect("a", 0, 0, 100, 400), rect("b", 100, 0, 100, 100)];
     expect(resizeSnap({ x: 150, y: 108 }, { x: 150, y: 300 }, box, "s", els, new Set(["b"]), q)).toBeNull();
   });
+  describe("a line parallel to the dragged edge (a guide line)", () => {
+    const line = (id: string, x: number, y: number, dx: number, dy: number) => ({ ...base, id, type: "line", x, y, width: Math.abs(dx), height: Math.abs(dy), points: [[0, 0], [dx, dy]] });
+    const pointsOnly = { zoom: 1, kinds: new Set(["end", "mid", "cen", "quad"] as const) as any };
+    const withNea = { zoom: 1, kinds: new Set(["end", "mid", "cen", "quad", "int", "nea"] as const) as any };
+    const intOnly = { zoom: 1, kinds: new Set(["int"] as const) as any };
+    // A short guide line under the edge: none of its points (ends, middle) is near the edge's corners or middle.
+    const guide = line("g", 115, 170, 20, 0);
+    const b = rect("b", 100, 0, 100, 100);
+
+    it("the bottom edge lines up with a horizontal line it overlaps", () => {
+      const m = resizeSnap({ x: 150, y: 108 }, { x: 140, y: 175 }, box, "s", [guide, b], new Set(["b"]), withNea);
+      expect(m?.pointer).toEqual({ x: 140, y: 178 });
+      expect(m?.target.point).toEqual({ x: 125, y: 170 });
+      expect(m?.target.kind).toBe("nea");
+      // With Intersection on, too.
+      expect(resizeSnap({ x: 150, y: 108 }, { x: 140, y: 166 }, box, "s", [guide, b], new Set(["b"]), intOnly)?.pointer).toEqual({ x: 140, y: 178 });
+    });
+    it("a right edge lines up with a vertical line; a line at an angle doesn't count", () => {
+      const v = line("v", 250, 20, 0, 60);
+      expect(resizeSnap({ x: 207, y: 50 }, { x: 245, y: 50 }, box, "e", [v, b], new Set(["b"]), withNea)?.pointer).toEqual({ x: 257, y: 50 });
+      const slanted = line("s", 115, 170, 20, 3);
+      expect(resizeSnap({ x: 150, y: 108 }, { x: 150, y: 175 }, box, "s", [slanted, b], new Set(["b"]), withNea)).toBeNull();
+    });
+    it("a line beside the edge, not over it, doesn't count; nor without Intersection or Nearest", () => {
+      const aside = line("a", 300, 170, 50, 0);
+      expect(resizeSnap({ x: 150, y: 108 }, { x: 150, y: 175 }, box, "s", [aside, b], new Set(["b"]), withNea)).toBeNull();
+      expect(resizeSnap({ x: 150, y: 108 }, { x: 150, y: 175 }, box, "s", [guide, b], new Set(["b"]), pointsOnly)).toBeNull();
+    });
+    it("a corner lines up with a line on each side", () => {
+      const h = line("h", 120, 170, 110, 0), v = line("v", 250, 20, 0, 180);
+      const m = resizeSnap({ x: 200, y: 100 }, { x: 245, y: 165 }, box, "se", [h, v, b], new Set(["b"]), withNea);
+      expect(m?.pointer).toEqual({ x: 250, y: 170 });
+    });
+    it("a point in reach wins over the line", () => {
+      const a = rect("a", 0, 0, 100, 172);
+      expect(resizeSnap({ x: 150, y: 108 }, { x: 150, y: 175 }, box, "s", [guide, a, b], new Set(["b"]), withNea)?.target.point).toEqual({ x: 100, y: 172 });
+    });
+  });
 });

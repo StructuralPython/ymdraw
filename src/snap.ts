@@ -248,6 +248,22 @@ export function setExtraSnaps(source: ExtraSnaps | null) {
 /** Marks a segment that isn't an element's. */
 const EXTRA = "\u0000extra";
 
+/**
+ * The segments of the other geometry (and of the sheet under the drawing)
+ * that come within 'r' of the segment a–b: what a whole edge, dragged, may
+ * line up with.
+ */
+export function segmentsAlong(a: Point, b: Point, r: number, elements: readonly SnapElement[]): [Point, Point][] {
+  const c = mid(a, b), reach = dist(a, b) / 2 + r;
+  const out: [Point, Point][] = [];
+  if (extra) out.push(...extra.near(c, reach).segs);
+  for (const el of elements) {
+    if (el.isDeleted || isAnnotation(el) || !near(el, c, reach)) continue;
+    for (const s of geometryOf(el).segs) out.push([s[0], s[1]]);
+  }
+  return out;
+}
+
 /** The best snap within the radius of 'p', or null. */
 export function findSnap(p: Point, elements: readonly SnapElement[], q: SnapQuery): Snap | null {
   const r = (q.radius ?? 12) / q.zoom;

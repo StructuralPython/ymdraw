@@ -12,12 +12,14 @@
  *     dragged corner) move as the pointer does, along the handle's axes only,
  *     and the nearest of them snaps to a point of the other geometry
  *     (resizeSnap): a rectangle's bottom edge onto its neighbour's corner,
- *     for exactly the same height.
+ *     for exactly the same height. With Intersection or Nearest on, the
+ *     dragged edge also lines up with a line parallel to it that it
+ *     overlaps (a guide line), when no point is in reach.
  *   Ctrl click with a drawing tool: a box asks for the size (shapeFromSize).
  *
  * (Alt, held: no snapping. Ctrl drag: a copy. See DrawingApp.)
  */
-import { findSnap, keyPoints, type Point, type Snap, type SnapElement, type SnapKind } from "./snap";
+import { findSnap, keyPoints, segmentsAlong, type Point, type Snap, type SnapElement, type SnapKind } from "./snap";
 import { parseLength, sceneLength, type DrawingScale } from "./scale";
 
 /** The point straight across or straight up from 'from', whichever is nearer to 'p'. */
@@ -182,7 +184,63 @@ export function resizeSnap(
       };
     }
   }
-  return best;
+  if (best || !(q.kinds.has("nea") || q.kinds.has("int"))) return best;
+  return parallelSnap(origin, pointer, box, handle, dx, dy, others, q.zoom);
+}
+
+/** How far from square a line may be and still count as parallel to an edge (a slope). */
+const PARALLEL = 1e-3;
+
+/**
+ * The dragged edge (or a corner's two edges) lined up with a line parallel to
+ * it, within the snap radius, that overlaps it: each axis the handle moves
+ * goes onto the nearest such line. Null: none in reach.
+ */
+function parallelSnap(
+  origin: Point,
+  pointer: Point,
+  box: Box,
+  handle: Handle,
+  dx: number,
+  dy: number,
+  others: readonly SnapElement[],
+  zoom: number,
+): { pointer: Point; target: Snap } | null {
+  const r = 12 / zoom;
+  // The box as dragged so far.
+  const moved = {
+    minX: box.minX + (handle.includes("w") ? dx : 0),
+    maxX: box.maxX + (handle.includes("e") ? dx : 0),
+    minY: box.minY + (handle.includes("n") ? dy : 0),
+    maxY: box.maxY + (handle.includes("s") ? dy : 0),
+  };
+  /** The nearest line along 'axis' at 'at' (the edge's x or y), over lo..hi: its x or y, and a point on it over the edge. */
+  const along = (axis: "x" | "y", at: number, lo: number, hi: number) => {
+    const other = axis === "y" ? "x" : "y";
+    const a = { [other]: lo, [axis]: at } as unknown as Point, b = { [other]: hi, [axis]: at } as unknown as Point;
+    let found: { at: number; point: Point } | null = null, bestD = r;
+    for (const [p, q] of segmentsAlong(a, b, r, others)) {
+      const run = Math.abs(q[other] - p[other]), rise = Math.abs(q[axis] - p[axis]);
+      if (run < 1e-9 || rise > run * PARALLEL) continue;
+      const v = (p[axis] + q[axis]) / 2, d = Math.abs(v - at);
+      const oLo = Math.max(Math.min(p[other], q[other]), lo), oHi = Math.min(Math.max(p[other], q[other]), hi);
+      if (d > bestD || oLo > oHi) continue;
+      bestD = d;
+      found = { at: v, point: { [other]: (oLo + oHi) / 2, [axis]: v } as unknown as Point };
+    }
+    return found;
+  };
+  const y = handle.includes("n") ? along("y", moved.minY, moved.minX, moved.maxX) : handle.includes("s") ? along("y", moved.maxY, moved.minX, moved.maxX) : null;
+  const x = handle.includes("w") ? along("x", moved.minX, moved.minY, moved.maxY) : handle.includes("e") ? along("x", moved.maxX, moved.minY, moved.maxY) : null;
+  if (!x && !y) return null;
+  const edgeY = handle.includes("n") ? box.minY : box.maxY, edgeX = handle.includes("w") ? box.minX : box.maxX;
+  const to = {
+    x: x ? origin.x + x.at - edgeX : pointer.x,
+    y: y ? origin.y + y.at - edgeY : pointer.y,
+  };
+  // The marker: on the line, over the edge (a corner: where the two lines would meet).
+  const point = x && y ? { x: x.at, y: y.at } : (y ?? x)!.point;
+  return { pointer: to, target: { point, kind: "nea", anchor: { kind: "free", point } } };
 }
 
 export type SizeTool = "line" | "rectangle" | "diamond" | "ellipse";
