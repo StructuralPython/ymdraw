@@ -6,6 +6,7 @@
 import { exportScene, getCommonBounds, loadFromBlob } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { exportGeometry, GEOMETRY_ID } from "./geometryExport";
+import { exportMarkup, MARKUP_ID } from "./markupExport";
 import { inlineImages, printableFiles } from "./printable";
 import { EXCALIDRAW_WEIGHTS, ISO_WEIGHTS, WEIGHTS_ATTRIBUTE, weightsAttribute, weightsFromAttribute, type Weights } from "./lineweights";
 import { atAttribute, atFromAttribute, clipFor, PAGE_AT_ATTRIBUTE, PAGE_ATTRIBUTE, pageAttribute, pageFromAttribute, pageRects, type Page, type Point } from "./page";
@@ -126,6 +127,14 @@ export async function writeDrawing(
   meta.setAttribute("id", GEOMETRY_ID);
   meta.textContent = JSON.stringify(exportGeometry(api.getSceneElements() as any, scale ?? DEFAULT_SCALE, dashedAs));
   svg.appendChild(meta);
+  // Everything drawn, where it is in the SVG, for ymprint's markup export (a PDF of annotations).
+  if (elements.length) {
+    const [minX, minY] = getCommonBounds(elements as any);
+    const markup = svg.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "metadata");
+    markup.setAttribute("id", MARKUP_ID);
+    markup.textContent = JSON.stringify(exportMarkup(api.getSceneElements() as any, { x: minX - PADDING, y: minY - PADDING }, dashedAs));
+    svg.appendChild(markup);
+  }
   return new XMLSerializer().serializeToString(svg);
 }
 
